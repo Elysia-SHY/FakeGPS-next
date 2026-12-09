@@ -42,7 +42,6 @@ android {
         applicationId = "com.mockrun.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 67
         versionCode = 68
         versionName = "v2.5.2"
         buildConfigField("String", "BUILD_TIME", "\"$currentBuildTime\"")
