@@ -43,7 +43,8 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = 67
-        versionName = "v2.5.1"
+        versionCode = 68
+        versionName = "v2.5.2"
         buildConfigField("String", "BUILD_TIME", "\"$currentBuildTime\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }

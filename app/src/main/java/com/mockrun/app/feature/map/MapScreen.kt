@@ -102,9 +102,33 @@ import androidx.compose.ui.graphics.Brush
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.mockrun.app.core.data.SimParamStore
+import com.mockrun.app.core.location.CadencePrefs
+import androidx.core.content.ContextCompat
+import android.content.pm.PackageManager
+import android.view.MotionEvent
 
 /** 反向地理编码尚未返回时的占位文案；收藏命名据此判断地址是否可用。 */
 private const val ADDRESS_PLACEHOLDER = "正在获取当前地址..."
+
+/** 是否已拿到精确定位权限；未授予时首屏只能停留在兜底坐标。 */
+private fun hasLocationPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(
+        context,
+        android.Manifest.permission.ACCESS_FINE_LOCATION
+    ) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+/**
+ * 真机定位拿不到（无权限 / 无 fix）时的兜底坐标。
+ *
+ * 只有在真实物理位置始终拿不到的情况下才会停留在这里；一旦定位返回，
+ * 首屏相机与初始目标点会立刻切到真实位置（见 [MapScreen] 内的真实位置引导）。
+ */
+private val DEFAULT_FALLBACK_COORD = 39.9042 to 116.4074
 
 /** 中央准星 Pin 块的固有高度（dp），只用于让水滴尖端对准屏幕中心。 */
 private val CENTER_PIN_BLOCK_HEIGHT = 83.dp
@@ -200,10 +224,16 @@ fun MapScreen(
     }
 
     var routeStage by remember { mutableStateOf(RouteStage.SELECTING) }
-    var selectedSpeed by remember { mutableFloatStateOf(8f) }
+    // 模拟参数设置页的全部配置都跨会话保留：配速 / 运行方式落 SimParamStore，
+    // 步频模式 / 自定义步频 / 步频仿真开关落 CadencePrefs（引擎启动时已读回 sensorState）。
+    var selectedSpeed by remember { mutableFloatStateOf(SimParamStore.loadSpeedKmh(context)) }
     // 未保存的手绘路线也需要独立保存运行方式，不能只依赖已保存路线的 mode。
-    var draftRouteMode by remember { mutableStateOf(com.mockrun.app.domain.model.RouteMode.ONE_WAY) }
-    var isCadenceEnabled by remember { mutableStateOf(false) }
+    var draftRouteMode by remember {
+        mutableStateOf(SimParamStore.loadRouteMode(context))
+    }
+    var isCadenceEnabled by remember {
+        mutableStateOf(CadencePrefs.load(context).enabled)
+    }
     var showRouteConfigDialog by remember { mutableStateOf(false) }
 
     val drawnWaypoints by mapViewModel.drawnWaypoints.collectAsState()
@@ -214,9 +244,20 @@ fun MapScreen(
     val savedTracks by mapViewModel.savedTracks.collectAsState()
     val selectedRoute by mapViewModel.selectedRoute.collectAsState()
 
-    // 选中已保存路线时同步草稿模式；否则加载后直接保存会把原模式改回单程。
+    // 选中**已保存**路线时同步草稿模式；否则加载后直接保存会把原模式改回单程。
+    // 手绘新路线（id == 0）不能覆盖草稿模式：它默认是单程，会把参数页持久化下来的
+    // 运行方式冲掉，用户重启后看到「折返」变回「单程」。
     LaunchedEffect(selectedRoute?.id, selectedRoute?.mode) {
-        selectedRoute?.let { draftRouteMode = it.mode }
+        val route = selectedRoute ?: return@LaunchedEffect
+        if (route.id > 0L) {
+            draftRouteMode = route.mode
+        }
+    }
+
+    // 运行方式任何一次变化（对话框调整 / 选中已保存路线）都实时落盘，
+    // 保证下次冷启动恢复的是用户最后一次实际使用的参数。
+    LaunchedEffect(draftRouteMode) {
+        SimParamStore.saveRouteMode(context, draftRouteMode)
     }
 
     val searchQuery by mapViewModel.searchQuery.collectAsState()
@@ -295,18 +336,25 @@ fun MapScreen(
     val coroutineScope = rememberCoroutineScope()
     var updateCenterJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
-    var userRealLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    // 冷启动先取一次系统缓存的真实物理位置（无权限 / 无 fix 时为 null，随后由实时定位补上）。
+    val startupRealLocation = remember { CoordinateConverter.getRealDeviceLocation(context) }
+    var userRealLocation by remember { mutableStateOf(startupRealLocation) }
+    // 用户一旦自己拖动 / 点选地图或选过点，就不再把相机抢回真实位置。
+    var hasUserTookOverCamera by remember { mutableStateOf(false) }
+    var realLocationApplied by remember { mutableStateOf(false) }
     var locationAimingCoord by remember {
         mutableStateOf(
             pointMockLocation?.let { it.latitude to it.longitude }
                 ?: selectedTargetLocation?.let { it.latitude to it.longitude }
-                ?: (39.9042 to 116.4074)
+                ?: startupRealLocation
+                ?: DEFAULT_FALLBACK_COORD
         )
     }
     var routeAimingCoord by remember {
         mutableStateOf(
             selectedRoute?.waypoints?.firstOrNull()?.let { it.latitude to it.longitude }
-                ?: (39.9042 to 116.4074)
+                ?: startupRealLocation
+                ?: DEFAULT_FALLBACK_COORD
         )
     }
     var currentAddressText by remember { mutableStateOf(ADDRESS_PLACEHOLDER) }
@@ -415,15 +463,63 @@ fun MapScreen(
     }
     val continuousDrawRef = rememberUpdatedState(isContinuousDrawMode)
 
-    // Actively query hardware GPS on screen entrance
-    LaunchedEffect(Unit) {
-        CoordinateConverter.requestFreshLocation(context) { lat, lon ->
-            userRealLocation = lat to lon
-            simulationViewModel.updateRealPhysicalLocation(lat, lon)
-            if (pointMockLocation == null && selectedTargetLocation == null) {
-                locationAimingCoord = lat to lon
-            }
+    /**
+     * 真实物理位置 → 首屏相机 + 初始目标定位点。
+     *
+     * 只在「用户还没接管地图」且「没有任何模拟在跑」时生效；一旦用户拖动地图、
+     * 手动选点或开启模拟，相机视角就归用户，之后的定位回调只更新蓝点，不再抢回视角。
+     */
+    fun applyRealLocationToInitialView(latitude: Double, longitude: Double) {
+        userRealLocation = latitude to longitude
+        simulationViewModel.updateRealPhysicalLocation(latitude, longitude)
+        if (hasUserTookOverCamera || realLocationApplied) return
+        if (isPointMockActive || isJoystickRunning) return
+        if (simState.status is com.mockrun.app.domain.model.SimulationStatus.Running ||
+            simState.status is com.mockrun.app.domain.model.SimulationStatus.Paused
+        ) return
+        if (drawnWaypoints.isNotEmpty()) return
+
+        realLocationApplied = true
+        locationAimingCoord = latitude to longitude
+        routeAimingCoord = latitude to longitude
+        val isGcjMap = currentMapType != MapSourceType.OPEN_STREET_MAP
+        val (targetLat, targetLon) = if (isGcjMap) {
+            CoordinateConverter.wgs84ToGcj02(latitude, longitude)
+        } else {
+            latitude to longitude
         }
+        mapViewRef?.controller?.apply {
+            if (currentZoom < 15.0) setZoom(16.5)
+            animateTo(GeoPoint(targetLat, targetLon))
+        }
+    }
+
+    fun refreshRealLocation() {
+        CoordinateConverter.requestFreshLocation(context) { lat, lon ->
+            applyRealLocationToInitialView(lat, lon)
+        }
+    }
+
+    // 权限未授予时先申请：授权结果回来后立刻重新取一次真实位置。
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { granted ->
+        if (granted.values.any { it }) {
+            refreshRealLocation()
+        }
+    }
+
+    // 进入主界面即主动向硬件要一次真实位置（GPS / 网络 / fused）。
+    LaunchedEffect(Unit) {
+        if (!hasLocationPermission(context)) {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    android.Manifest.permission.ACCESS_FINE_LOCATION,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
+        refreshRealLocation()
     }
 
     // Page-local aiming coordinates. Route waypoints must never overwrite the single-location
@@ -516,6 +612,10 @@ fun MapScreen(
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
                     mapViewRef?.onResume()
                     coroutineScope.launch { simulationViewModel.refreshRootAvailability() }
+                    // 从系统设置里补授定位权限回来时，首屏要立刻跟上真实位置。
+                    if (!realLocationApplied && !hasUserTookOverCamera && hasLocationPermission(context)) {
+                        refreshRealLocation()
+                    }
                 }
                 androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> mapViewRef?.onPause()
                 else -> {}
@@ -565,6 +665,14 @@ fun MapScreen(
                             initCoord
                         }
                         controller.setCenter(GeoPoint(initLat, initLon))
+
+                        // 真实触摸 = 用户接管相机：之后的真实位置回调只更新蓝点，不再抢回视角。
+                        setOnTouchListener { _, event ->
+                            if (event?.actionMasked == MotionEvent.ACTION_DOWN) {
+                                hasUserTookOverCamera = true
+                            }
+                            false
+                        }
 
                         addMapListener(object : MapListener {
                             override fun onZoom(event: ZoomEvent?): Boolean {
@@ -1454,6 +1562,7 @@ fun MapScreen(
                     onSearchResultSelect = { item ->
                         val isGcj = currentMapType != MapSourceType.OPEN_STREET_MAP
                         val (dispLat, dispLon) = if (isGcj) CoordinateConverter.wgs84ToGcj02(item.latitude, item.longitude) else (item.latitude to item.longitude)
+                        hasUserTookOverCamera = true
                         mapViewRef?.controller?.apply {
                             setZoom(16.5)
                             animateTo(GeoPoint(dispLat, dispLon))
@@ -1477,6 +1586,7 @@ fun MapScreen(
                         Toast.makeText(context, "已停止虚拟定位", Toast.LENGTH_SHORT).show()
                     },
                     onResetRealLocation = {
+                        hasUserTookOverCamera = true
                         if (isPointMockActive) simulationViewModel.stopPointMock(context)
                         if (simState.status is com.mockrun.app.domain.model.SimulationStatus.Running) simulationViewModel.stopSimulation(context)
                         CoordinateConverter.clearSavedRealLocation(context)
@@ -1522,6 +1632,7 @@ fun MapScreen(
                     onSelectSavedRoute = { route ->
                         val first = route.waypoints.firstOrNull()
                         if (first != null) {
+                            hasUserTookOverCamera = true
                             locationAimingCoord = first.latitude to first.longitude
                             simulationViewModel.updateSelectedTarget(first.latitude, first.longitude)
                             val isGcj = currentMapType != MapSourceType.OPEN_STREET_MAP
@@ -1548,6 +1659,7 @@ fun MapScreen(
                     onSearchResultSelect = { item ->
                         val isGcj = currentMapType != MapSourceType.OPEN_STREET_MAP
                         val (dispLat, dispLon) = if (isGcj) CoordinateConverter.wgs84ToGcj02(item.latitude, item.longitude) else (item.latitude to item.longitude)
+                        hasUserTookOverCamera = true
                         mapViewRef?.controller?.apply {
                             setZoom(16.5)
                             animateTo(GeoPoint(dispLat, dispLon))
@@ -1615,6 +1727,8 @@ fun MapScreen(
             isRootAvailable = isRootAvailable,
             onSpeedChange = { speed ->
                 selectedSpeed = speed
+                // 每次调整都实时落盘，下次冷启动直接恢复。
+                SimParamStore.saveSpeedKmh(context, speed)
                 if (simState.status is com.mockrun.app.domain.model.SimulationStatus.Running) {
                     simulationViewModel.setSpeed(context, speed)
                 }
@@ -1707,6 +1821,7 @@ fun MapScreen(
                 showBookmarkSheet = false
                 val target = route.waypoints.firstOrNull()
                 if (target != null) {
+                    hasUserTookOverCamera = true
                     val isGcjMap = currentMapType != MapSourceType.OPEN_STREET_MAP
                     val (tLat, tLon) = if (isGcjMap) {
                         CoordinateConverter.wgs84ToGcj02(target.latitude, target.longitude)
@@ -1740,6 +1855,7 @@ fun MapScreen(
             mapViewModel = mapViewModel,
             onDismissRequest = { showSearchDialog = false },
             onSelectLocation = { lat, lon, name ->
+                hasUserTookOverCamera = true
                 val isGcjMap = currentMapType != MapSourceType.OPEN_STREET_MAP
                 val (tLat, tLon) = if (isGcjMap) CoordinateConverter.wgs84ToGcj02(lat, lon) else lat to lon
                 mapViewRef?.controller?.apply {
@@ -1760,6 +1876,7 @@ fun MapScreen(
             },
             onDirectMock = { lat, lon ->
                 ensurePermissionAndStart {
+                    hasUserTookOverCamera = true
                     simulationViewModel.startPointMock(context, lat, lon)
                     val isGcjMap = currentMapType != MapSourceType.OPEN_STREET_MAP
                     val (tLat, tLon) = if (isGcjMap) CoordinateConverter.wgs84ToGcj02(lat, lon) else lat to lon
@@ -1802,6 +1919,7 @@ fun MapScreen(
             initialLatitude = locationAimingCoord.first,
             initialLongitude = locationAimingCoord.second,
             onAppSelected = { newRule ->
+                hasUserTookOverCamera = true
                 simulationViewModel.addOrUpdateMultiTargetRule(newRule)
                 simulationViewModel.setActiveTargetKey(newRule.key)
                 locationAimingCoord = newRule.latitude to newRule.longitude

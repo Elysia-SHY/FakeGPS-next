@@ -109,14 +109,11 @@ class SimulationViewModel @Inject constructor(
 
     init {
         if (restoredSelection.targetKey != null && restoredTargetRule == null) {
-            // 规则已删除时不再恢复失效 key；保留点位和路线记忆，界面回退为全局。
+            // 规则已删除时不再恢复失效 key，界面回退为全局。
             lastMockSelectionStore.saveTargetKey(null)
         }
-        val restoredLocation = restoredTargetRule?.let { it.latitude to it.longitude }
-            ?: restoredSelection.location?.let { it.latitude to it.longitude }
-        restoredLocation?.let { (latitude, longitude) ->
-            stateRepo.updateSelectedTarget(latitude, longitude)
-        }
+        // 上次的目标点位 / 路线**不再**在冷启动时恢复：地图首屏必须落在真机真实位置上，
+        // 只有「模拟参数设置页」的参数会跨会话保留。
         viewModelScope.launch {
             refreshRootAvailability()
             // root 状态已知后再应用「上次的开关意图」，避免把 false 当成用户选择落盘
@@ -263,7 +260,6 @@ class SimulationViewModel @Inject constructor(
                 context.stopService(Intent(context, com.mockrun.app.core.location.FloatingJoystickService::class.java))
             }
 
-            lastMockSelectionStore.saveRoute(route)
             stateRepo.prepareRoute(route)
             val intent = Intent(context, MockLocationService::class.java).apply {
                 action = MockLocationService.ACTION_START

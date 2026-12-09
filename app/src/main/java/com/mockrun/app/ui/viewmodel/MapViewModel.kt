@@ -41,14 +41,12 @@ class MapViewModel @Inject constructor(
     val selectedRoute: StateFlow<Route?> = _selectedRoute.asStateFlow()
 
     init {
-        lastMockSelectionStore.loadRoute()?.let { restored ->
-            _selectedRoute.value = restored
-            _drawnWaypoints.value = restored.waypoints
-        }
-        viewModelScope.launch {
-            // 统一捕获收藏、手绘、GPX、沿路规划、重命名与模式切换；停止模拟不会在这里清空。
-            _selectedRoute.collect { route -> lastMockSelectionStore.saveRoute(route) }
-        }
+        // 路线航点 / 起终点 / 已规划路线**不跨会话恢复**：冷启动一律清空，
+        // 只有「模拟参数设置页」的参数会持久化（见 SimParamStore / CadencePrefs）。
+        // 这里同时把磁盘上可能残留的历史路线抹掉，避免旧版本写入的数据再次被读回。
+        lastMockSelectionStore.saveRoute(null)
+        _drawnWaypoints.value = emptyList()
+        _selectedRoute.value = null
     }
 
     val savedRoutes: StateFlow<List<Route>> = routeRepository.routes

@@ -189,11 +189,16 @@ object CoordinateConverter {
         // 2. Query both Network (fast indoor Wi-Fi/Cell fix) and GPS
         val providers = listOf(
             android.location.LocationManager.NETWORK_PROVIDER,
-            android.location.LocationManager.GPS_PROVIDER
+            android.location.LocationManager.GPS_PROVIDER,
+            // OEM / GMS 的融合定位在部分机型上以 "fused" provider 暴露，
+            // 室内无 GNSS fix 时它是唯一能给出真实物理位置的一条链路。
+            "fused"
         )
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         for (provider in providers) {
-            if (!lm.isProviderEnabled(provider)) continue
+            // 部分 ROM 对未注册的 provider（如 "fused"）直接抛 IllegalArgumentException，
+            // 探测失败按「不可用」处理，不能让整条定位链路挂掉。
+            if (!runCatching { lm.isProviderEnabled(provider) }.getOrDefault(false)) continue
             try {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                     val cancellationSignal = android.os.CancellationSignal()

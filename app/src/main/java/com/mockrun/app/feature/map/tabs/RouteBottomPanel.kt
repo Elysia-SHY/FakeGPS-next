@@ -531,6 +531,77 @@ private fun RouteResultCard(
     }
 }
 
+/**
+ * 选点阶段的紧凑「撤回」入口。
+ *
+ * 第一档（折叠态）与第二档（半展开态）都直接露出，用户不必把抽屉拉到第三档才能
+ * 撤回上一个航点；没有航点时置灰不可点。它只占一行里的一个胶囊位，不会把抽屉顶高。
+ */
+@Composable
+private fun CompactUndoChip(
+    enabled: Boolean,
+    onUndo: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onUndo,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 32.dp),
+        shape = AppShapes.pill,
+        color = if (enabled) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        contentColor = if (enabled) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+        }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Undo,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text("撤回", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        }
+    }
+}
+
+/** 第一档里的紧凑「参数」入口：点开就是完整的模拟参数配置页。 */
+@Composable
+private fun CompactParamChip(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 32.dp),
+        shape = AppShapes.pill,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.Tune,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text("参数", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        }
+    }
+}
+
 @Composable
 private fun RouteCompactDrawerSummary(
     stage: RouteStage,
@@ -542,7 +613,10 @@ private fun RouteCompactDrawerSummary(
     onExpand: () -> Unit,
     onAddWaypoint: (() -> Unit)? = null,
     onFinishSelecting: (() -> Unit)? = null,
-    onSearchShortcut: (() -> Unit)? = null
+    onSearchShortcut: (() -> Unit)? = null,
+    onUndoWaypoint: (() -> Unit)? = null,
+    onStartSimulation: (() -> Unit)? = null,
+    onOpenConfig: (() -> Unit)? = null
 ) {
     val title = when (stage) {
         RouteStage.SELECTING -> if (waypoints.isEmpty()) "尚未添加航点" else "${waypoints.size} 个航点"
@@ -550,12 +624,12 @@ private fun RouteCompactDrawerSummary(
         RouteStage.RUNNING -> if (isPaused) "巡航已暂停" else "巡航中"
     }
     val detail = when (stage) {
-        RouteStage.SELECTING -> if (waypoints.isEmpty()) {
-            "点击地图放置起点"
-        } else {
-            "起点与终点已选 · 上拉查看完整规划"
+        RouteStage.SELECTING -> when {
+            waypoints.isEmpty() -> "点击地图放置起点"
+            waypoints.size == 1 -> "已选起点 · 再加一个终点"
+            else -> "起点与终点已选"
         }
-        RouteStage.READY -> "上拉查看路线详情并开启模拟"
+        RouteStage.READY -> "可直接开始模拟 · 上拉微调参数"
         RouteStage.RUNNING -> "${(simState.progressPercent.coerceIn(0f, 1f) * 100).toInt()}% · " +
             "${"%.2f".format(simState.distanceTraveledMeters / 1000.0)} km"
     }
@@ -617,8 +691,15 @@ private fun RouteCompactDrawerSummary(
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (onUndoWaypoint != null) {
+                        CompactUndoChip(
+                            enabled = waypoints.isNotEmpty(),
+                            onUndo = onUndoWaypoint
+                        )
+                    }
                     Button(
                         onClick = onAddWaypoint,
                         modifier = Modifier
@@ -660,6 +741,71 @@ private fun RouteCompactDrawerSummary(
                             maxLines = 1
                         )
                     }
+                }
+            }
+        } else if (stage == RouteStage.READY && onStartSimulation != null) {
+            // 规划完成后第一档就能直接启动模拟：主按钮常驻，同时保留紧凑「参数」入口
+            // 与上拉展开入口，需要微调时再拉出完整配置面板。
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .clickable(onClick = onExpand),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Route,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "$title · $detail",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (onOpenConfig != null) {
+                        Spacer(Modifier.width(6.dp))
+                        CompactParamChip(onClick = onOpenConfig)
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowUp,
+                        contentDescription = "展开路线规划面板",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Button(
+                    onClick = onStartSimulation,
+                    enabled = waypoints.size >= 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = AppShapes.button,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) {
+                    Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "开始模拟",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
                 }
             }
         } else {
@@ -950,16 +1096,25 @@ fun RouteBottomPanel(
                     { drawerStage = MapDrawerStage.HALF_EXPANDED }
                 } else {
                     null
-                }
+                },
+                // 第一档（折叠态）直接露出「撤回」与「开始模拟」，不必先上拉。
+                onUndoWaypoint = if (stage == RouteStage.SELECTING) onUndoWaypoint else null,
+                onStartSimulation = if (stage == RouteStage.READY) onStartSimulation else null,
+                onOpenConfig = if (stage == RouteStage.READY) onOpenConfig else null
             )
         } else if (anchorStage == MapDrawerStage.HALF_EXPANDED) {
             if (stage == RouteStage.SELECTING) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CompactRouteStageIndicator(stage = stage, modifier = Modifier.weight(1f))
+                    // 第二档（半展开态）同样直接露出紧凑「撤回」，不必拉到第三档。
+                    CompactUndoChip(
+                        enabled = waypoints.isNotEmpty(),
+                        onUndo = onUndoWaypoint
+                    )
                     Surface(
                         shape = AppShapes.pill,
                         color = MaterialTheme.colorScheme.primaryContainer,
@@ -1054,7 +1209,7 @@ fun RouteBottomPanel(
                                     ) {
                                         Icon(Icons.AutoMirrored.Filled.Undo, null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(5.dp))
-                                        Text("撤销上一点", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                        Text("撤回上一点", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                     }
                                     OutlinedButton(
                                         onClick = onClearWaypoints,
@@ -1161,7 +1316,7 @@ fun RouteBottomPanel(
                                     Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        "开启模拟",
+                                        "开始模拟",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 2
@@ -1236,7 +1391,7 @@ fun RouteBottomPanel(
                                         Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text(
-                                            "开启模拟",
+                                            "开始模拟",
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1
