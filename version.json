@@ -1,20 +1,20 @@
 {
-  "versionName": "v2.5.2",
-  "versionCode": 68,
-  "releaseDate": "2026-12-09",
+  "versionName": "v2.5.3",
+  "versionCode": 69,
+  "releaseDate": "2026-12-13",
   "minSdk": 29,
-  "releaseNotes": "FakeGPS-next 2.5.2：首屏定位到真机真实位置，路线页第一档可直接启动模拟，模拟参数跨会话保留。\n\n【地图初始视角】\n· 进入主界面后自动向硬件（GPS / 网络 / fused）取真实物理位置，定位页与路线页的相机中心与初始目标点都落在真实位置上，不再写死北京。\n· 未授权定位或暂时拿不到 fix 时先停留在兜底坐标，权限授予 / 定位返回后立刻补上；用户一旦拖动地图、手动选点或开启模拟，相机视角不再被抢回。\n\n【路线页抽屉】\n· 点击「完成规划」后，第一档（折叠态）无需上拉即可直接看到并点击「开始模拟」主按钮，同时保留紧凑「参数」入口与上拉展开入口。\n· 选点阶段在第一档与第二档都直接露出紧凑「撤回」按钮（有航点可点、无航点置灰），不必拉到第三档。\n\n【参数持久化】\n· 「巡航参数配置」页的全部选项（运动模式、配速、运行方式、步频模式、自定义步频、步频与计步仿真开关）实时落盘，每次冷启动自动恢复上次保存的参数。\n· 仅记忆参数设置：路线航点、起终点与已规划路线每次冷启动一律清空，不再恢复上次的轨迹数据。\n\n【验证】\n· JVM 单元测试全部通过，签名 Release 构建通过。\n· 真机（LineageOS / Android 17）完成冷启动真实定位、第一档撤回、完成规划后第一档直接启动、参数持久化与强杀重启恢复的闭环验收。",
-  "releaseUrl": "https://github.com/Elysia-SHY/FakeGPS-next/releases/tag/v2.5.2",
-  "downloadUrl": "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.5.2/FakeGPS-next-v2.5.2-release.apk",
-  "downloadUrlVersioned": "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.5.2/FakeGPS-next-v2.5.2-release.apk",
-  "sha256": "0dedf97a870faec64202dbd84a3f3184ce8dd2e1f2789abd3db58c7c771e7c03",
-  "sizeBytes": 4306244,
+  "releaseNotes": "FakeGPS-next 2.5.3：收藏地点新增随机偏移开关与自定义距离，每次选点可生成轻微不同的坐标。\n\n【收藏地点随机偏移】\n· 地点收藏夹新增持久化开关，默认关闭；开启后，每次通过收藏夹或底部收藏列表选择地点都会在原点附近重新生成坐标。\n· 最小 / 最大偏移距离可在 1–100 米间调整，默认 1–10 米；两端相同即固定距离、随机方向。\n· 随机结果只用于本次定位，不修改原收藏坐标，也不影响航线收藏。关闭开关可精确回到收藏点。\n\n【稳定性】\n· 修复地图跳转动画结束时的中心点回读覆盖收藏目标的问题，确保关闭偏移时坐标逐位一致、开启偏移时不会被意外改到配置范围之外。\n· 用户手动拖动地图仍正常更新目标点。\n\n【验证】\n· 27 个 JVM 测试套件、202 项测试全部通过，签名 Release 构建通过。\n· 真机（LineageOS / Android 17）验证设置持久化、两个收藏入口、连续选择产生不同坐标、关闭时精确回原点和原收藏不变。",
+  "releaseUrl": "https://github.com/Elysia-SHY/FakeGPS-next/releases/tag/v2.5.3",
+  "downloadUrl": "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.5.3/FakeGPS-next-v2.5.3-release.apk",
+  "downloadUrlVersioned": "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.5.3/FakeGPS-next-v2.5.3-release.apk",
+  "sha256": "",
+  "sizeBytes": 0,
   "contact": "2224958076@qq.com",
   "homepage": "https://github.com/Elysia-SHY/FakeGPS-next",
   "mirrorUrls": [
-    "https://gh-proxy.com/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.5.2/FakeGPS-next-v2.5.2-release.apk",
-    "https://ghproxy.net/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.5.2/FakeGPS-next-v2.5.2-release.apk",
-    "https://gh.llkk.cc/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.5.2/FakeGPS-next-v2.5.2-release.apk",
-    "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.5.2/FakeGPS-next-v2.5.2-release.apk"
+    "https://gh-proxy.com/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.5.3/FakeGPS-next-v2.5.3-release.apk",
+    "https://ghproxy.net/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.5.3/FakeGPS-next-v2.5.3-release.apk",
+    "https://gh.llkk.cc/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.5.3/FakeGPS-next-v2.5.3-release.apk",
+    "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.5.3/FakeGPS-next-v2.5.3-release.apk"
   ]
 }

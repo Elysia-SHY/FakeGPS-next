@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mockrun.app.core.location.BookmarkLocationOffset
+import com.mockrun.app.core.location.BookmarkOffsetSettings
 import com.mockrun.app.core.designsystem.AppSemanticColors
 import com.mockrun.app.core.designsystem.AppShapes
 import com.mockrun.app.core.designsystem.AtlasSurface
@@ -25,6 +27,7 @@ import com.mockrun.app.core.designsystem.GlassDialogWindowEffect
 import com.mockrun.app.core.designsystem.LocalLiquidGlassEnabled
 import com.mockrun.app.core.designsystem.minTouchTarget
 import com.mockrun.app.domain.model.Route
+import kotlin.math.roundToInt
 
 /**
  * 收藏夹的两种视图。
@@ -41,6 +44,7 @@ enum class BookmarkKind { LOCATION, TRACK }
  *
  * @param items 当前标签对应的收藏列表，已由调用方过滤。
  * @param selectedRouteId 用于标注「当前载入」的航线，地点收藏不参与该标记。
+ * @param randomOffsetSettings 地点收藏的随机偏移配置，航线收藏不显示也不使用。
  * @param onSelect 点按条目：地点收藏用于跳转定位，航线收藏用于载入路线。
  * @param onDelete 确认删除后的回调。
  */
@@ -50,6 +54,9 @@ fun BookmarkBottomSheet(
     kind: BookmarkKind,
     items: List<Route>,
     selectedRouteId: Long?,
+    randomOffsetSettings: BookmarkOffsetSettings,
+    onRandomOffsetSettingsChange: (BookmarkOffsetSettings) -> Unit,
+    onRandomOffsetSettingsChangeFinished: () -> Unit,
     onDismissRequest: () -> Unit,
     onSelect: (Route) -> Unit,
     onDelete: (Route) -> Unit
@@ -122,6 +129,93 @@ fun BookmarkBottomSheet(
                         maxLines = 1
                     )
                 }
+            }
+
+            if (isLocation) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "选择时随机偏移",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "只改变本次定位，不修改收藏坐标",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Box(
+                        modifier = Modifier.minTouchTarget(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Switch(
+                            checked = randomOffsetSettings.enabled,
+                            onCheckedChange = { enabled ->
+                                onRandomOffsetSettingsChange(randomOffsetSettings.copy(enabled = enabled))
+                                onRandomOffsetSettingsChangeFinished()
+                            }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "偏移距离",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "${randomOffsetSettings.minRadiusMeters}–${randomOffsetSettings.maxRadiusMeters} 米",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (randomOffsetSettings.enabled) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                RangeSlider(
+                    value = randomOffsetSettings.minRadiusMeters.toFloat()..
+                        randomOffsetSettings.maxRadiusMeters.toFloat(),
+                    onValueChange = { range ->
+                        val minRadius = range.start.roundToInt()
+                            .coerceIn(BookmarkLocationOffset.MIN_RADIUS_METERS, BookmarkLocationOffset.MAX_RADIUS_METERS)
+                        val maxRadius = range.endInclusive.roundToInt()
+                            .coerceIn(minRadius, BookmarkLocationOffset.MAX_RADIUS_METERS)
+                        onRandomOffsetSettingsChange(
+                            randomOffsetSettings.copy(
+                                minRadiusMeters = minRadius,
+                                maxRadiusMeters = maxRadius
+                            )
+                        )
+                    },
+                    onValueChangeFinished = onRandomOffsetSettingsChangeFinished,
+                    enabled = randomOffsetSettings.enabled,
+                    valueRange = BookmarkLocationOffset.MIN_RADIUS_METERS.toFloat()..
+                        BookmarkLocationOffset.MAX_RADIUS_METERS.toFloat(),
+                    colors = SliderDefaults.colors(
+                        activeTrackColor = MaterialTheme.colorScheme.primary
+                    )
+                )
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(12.dp))
             }
 
             if (items.isEmpty()) {

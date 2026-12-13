@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import androidx.compose.ui.viewinterop.AndroidView
 import com.mockrun.app.core.location.AddressResolver
+import com.mockrun.app.core.location.BookmarkLocationOffset
 import com.mockrun.app.core.location.CoordinateConverter
 import com.mockrun.app.core.location.RoadMode
 import com.mockrun.app.core.location.RoadRouteResult
@@ -326,6 +327,7 @@ fun MapScreen(
     var currentMapType by remember { mutableStateOf(MapSourceType.AUTONAVI_AUTO) }
     var showMapTypeMenu by remember { mutableStateOf(false) }
     var showBookmarkSheet by remember { mutableStateOf(false) }
+    var bookmarkOffsetSettings by remember { mutableStateOf(BookmarkLocationOffset.load(context)) }
 
     val isSystemDark = isSystemInDarkTheme()
     val shouldApplyDarkMap = when (currentMapType) {
@@ -335,6 +337,7 @@ fun MapScreen(
     }
     val coroutineScope = rememberCoroutineScope()
     var updateCenterJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var skipNextMapCenterSync by remember { mutableStateOf(false) }
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
     // 冷启动先取一次系统缓存的真实物理位置（无权限 / 无 fix 时为 null，随后由实时定位补上）。
     val startupRealLocation = remember { CoordinateConverter.getRealDeviceLocation(context) }
@@ -577,6 +580,12 @@ fun MapScreen(
 
     /** The crosshair is fixed at the map centre, so the aiming coordinate is the centre point. */
     fun recomputeAimingFromMapCenter() {
+        // 收藏跳转的动画也会触发 onScroll。动画事件已按 120ms 防抖合并，跳过这一次
+        // 回读可避免投影取整覆盖刚算好的精确坐标或随机偏移；真实触摸会清除此标记。
+        if (skipNextMapCenterSync) {
+            skipNextMapCenterSync = false
+            return
+        }
         val mapView = mapViewRef ?: return
         if (mapView.width <= 0 || mapView.height <= 0) return
         val centerGeo = runCatching {
@@ -670,6 +679,8 @@ fun MapScreen(
                         setOnTouchListener { _, event ->
                             if (event?.actionMasked == MotionEvent.ACTION_DOWN) {
                                 hasUserTookOverCamera = true
+                                skipNextMapCenterSync = false
+                                updateCenterJob?.cancel()
                             }
                             false
                         }
@@ -1632,12 +1643,29 @@ fun MapScreen(
                     onSelectSavedRoute = { route ->
                         val first = route.waypoints.firstOrNull()
                         if (first != null) {
+                            val (selectedLat, selectedLon) = if (route.waypoints.size <= 1) {
+                                BookmarkLocationOffset.resolve(
+                                    latitude = first.latitude,
+                                    longitude = first.longitude,
+                                    settings = bookmarkOffsetSettings
+                                )
+                            } else {
+                                first.latitude to first.longitude
+                            }
                             hasUserTookOverCamera = true
-                            locationAimingCoord = first.latitude to first.longitude
-                            simulationViewModel.updateSelectedTarget(first.latitude, first.longitude)
+                            locationAimingCoord = selectedLat to selectedLon
+                            simulationViewModel.updateSelectedTarget(selectedLat, selectedLon)
                             val isGcj = currentMapType != MapSourceType.OPEN_STREET_MAP
-                            val (dispLat, dispLon) = if (isGcj) CoordinateConverter.wgs84ToGcj02(first.latitude, first.longitude) else (first.latitude to first.longitude)
-                            mapViewRef?.controller?.animateTo(GeoPoint(dispLat, dispLon))
+                            val (dispLat, dispLon) = if (isGcj) {
+                                CoordinateConverter.wgs84ToGcj02(selectedLat, selectedLon)
+                            } else {
+                                selectedLat to selectedLon
+                            }
+                            mapViewRef?.let { mapView ->
+                                skipNextMapCenterSync = true
+                                updateCenterJob?.cancel()
+                                mapView.controller.animateTo(GeoPoint(dispLat, dispLon))
+                            }
                         }
                     }
                 )
@@ -1816,31 +1844,53 @@ fun MapScreen(
             kind = if (isLocationTab) BookmarkKind.LOCATION else BookmarkKind.TRACK,
             items = if (isLocationTab) bookmarkedLocations else savedTracks,
             selectedRouteId = selectedRoute?.id,
+            randomOffsetSettings = bookmarkOffsetSettings,
+            onRandomOffsetSettingsChange = { bookmarkOffsetSettings = it },
+            onRandomOffsetSettingsChangeFinished = {
+                BookmarkLocationOffset.save(context, bookmarkOffsetSettings)
+            },
             onDismissRequest = { showBookmarkSheet = false },
             onSelect = { route ->
                 showBookmarkSheet = false
                 val target = route.waypoints.firstOrNull()
                 if (target != null) {
                     hasUserTookOverCamera = true
-                    val isGcjMap = currentMapType != MapSourceType.OPEN_STREET_MAP
-                    val (tLat, tLon) = if (isGcjMap) {
-                        CoordinateConverter.wgs84ToGcj02(target.latitude, target.longitude)
+                    val (selectedLat, selectedLon) = if (isLocationTab) {
+                        BookmarkLocationOffset.resolve(
+                            latitude = target.latitude,
+                            longitude = target.longitude,
+                            settings = bookmarkOffsetSettings
+                        )
                     } else {
                         target.latitude to target.longitude
                     }
-                    mapViewRef?.controller?.apply {
-                        setZoom(16.5)
-                        animateTo(GeoPoint(tLat, tLon))
+                    val isGcjMap = currentMapType != MapSourceType.OPEN_STREET_MAP
+                    val (tLat, tLon) = if (isGcjMap) {
+                        CoordinateConverter.wgs84ToGcj02(selectedLat, selectedLon)
+                    } else {
+                        selectedLat to selectedLon
+                    }
+                    mapViewRef?.let { mapView ->
+                        skipNextMapCenterSync = true
+                        updateCenterJob?.cancel()
+                        mapView.controller.apply {
+                            setZoom(16.5)
+                            animateTo(GeoPoint(tLat, tLon))
+                        }
                     }
                     if (isLocationTab) {
                         // 地点收藏：只把准星与目标点移到该坐标。收藏点是单点，
                         // 不写入 _selectedRoute / _drawnWaypoints，避免污染航线状态。
-                        locationAimingCoord = target.latitude to target.longitude
-                        simulationViewModel.updateSelectedTarget(target.latitude, target.longitude)
-                        Toast.makeText(context, "已跳转到收藏地点", Toast.LENGTH_SHORT).show()
+                        locationAimingCoord = selectedLat to selectedLon
+                        simulationViewModel.updateSelectedTarget(selectedLat, selectedLon)
+                        Toast.makeText(
+                            context,
+                            if (bookmarkOffsetSettings.enabled) "已跳转到收藏地点（随机偏移）" else "已跳转到收藏地点",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     } else {
                         // 航线收藏：载入为当前路线，行为与路线库一致
-                        routeAimingCoord = target.latitude to target.longitude
+                        routeAimingCoord = selectedLat to selectedLon
                         mapViewModel.selectRoute(route)
                         Toast.makeText(context, "已载入航线「${route.name}」", Toast.LENGTH_SHORT).show()
                     }
