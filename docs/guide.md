@@ -2,11 +2,11 @@
 
 [返回 README](../README.md) · [源码构建与测试](development.md)
 
-> 本指南对应 v2.7.0 源码。GPX 分段选择、草稿恢复和新增的长轨迹读取错误提示在 v2.6.0 APK 中不可用；安装前请核对 [Releases](https://github.com/Elysia-SHY/FakeGPS-next/releases) 上列出的版本。
+> 本指南适用于 v2.7 系列。GPX 分段选择、草稿恢复和新增的长轨迹读取错误提示在 v2.6.0 APK 中不可用；安装前请核对 [Releases](https://github.com/Elysia-SHY/FakeGPS-next/releases) 上列出的版本。
 
 ## 下载与升级
 
-- v2.7.0 发布前，正式版仍是 v2.6.0。升级请只用 [官方 GitHub Releases](https://github.com/Elysia-SHY/FakeGPS-next/releases) 的 APK，并与同一版本发布说明或随附校验文件中的 **SHA-256** 比较。校验值不一致时，不要安装。
+- 升级请只用 [官方 GitHub Releases](https://github.com/Elysia-SHY/FakeGPS-next/releases) 的 APK，并与同一版本发布说明或随附校验文件中的 **SHA-256** 比较。校验值不一致时，不要安装。
 - 正式版从 v2.7.0 起使用新签名。如果 Android 提示签名不一致或拒绝覆盖安装，**不要卸载现有版本，也不要清除应用数据**。保留原安装；若仍可打开应用，先导出重要路线，再反馈已安装版本与系统提示。GPX 只备份路线，不能替代全部应用数据的备份。
 
 ## 地点和路线
