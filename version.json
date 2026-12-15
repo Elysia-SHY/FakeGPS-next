@@ -1,20 +1,20 @@
 {
-  "versionName": "v2.6.0",
-  "versionCode": 70,
+  "versionName": "v2.7.0",
+  "versionCode": 71,
   "releaseDate": "2026-12-15",
   "minSdk": 29,
-  "releaseNotes": "FakeGPS-next 2.6.0：全新设置中心与功能页，液态玻璃新增「流畅 / 精细」两档，地图面板与底栏交互全面更新。\n\n【外观与性能】\n· 新增「设置」首页与「外观」页：可切换液态玻璃、流畅 / 精细档、跟随系统省电、强调色、自定义 HEX 与背景壁纸。\n· 默认「流畅」档：地图抽屉与底栏保留实时玻璃，卡片、设置页和地图悬浮控件使用实色 / 着色表面；「精细」档为卡片与悬浮控件增加实时背景采样。Android 12+ 支持实时模糊，Android 13+ 支持边缘折射。\n· 更新浅色 / 深色配色与海蓝强调色，调整 backdrop 图层录制与装饰缓存，默认背景在未设置自定义壁纸时不再绘制环境光层。\n\n【界面】\n· 「功能」页重构为当前位置卡片、启停主按钮、快捷操作与工具 / 管理入口，支持顶部返回与系统返回手势。\n· 位置面板、路线面板重新排版，统一搜索框、按钮、禁用态及折叠 / 展开信息层级；地图按钮、弹窗、设置、路线库、巡航与轨迹页面同步新风格。\n\n【验证】\n· 33 个 JVM / Robolectric 测试套件、210 项测试全部通过，签名 Release 与 Debug 构建通过。\n· 本轮未进行真机 GPU 帧耗、功耗或交互实测；真机效果与实际性能以设备实测为准。",
-  "releaseUrl": "https://github.com/Elysia-SHY/FakeGPS-next/releases/tag/v2.6.0",
-  "downloadUrl": "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.6.0/FakeGPS-next-v2.6.0-release.apk",
-  "downloadUrlVersioned": "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.6.0/FakeGPS-next-v2.6.0-release.apk",
-  "sha256": "bea4fb41dec454213fb0e9bc40502b7a8a6d0f7927f1ade6ed6976885d9f2645",
-  "sizeBytes": 4339012,
+  "releaseNotes": "# FakeGPS-next v2.7.0\n\n这一版重点修复路线导入与草稿丢失问题，并降低大路线的地图内存开销。\n\n## 路线与轨迹\n\n- 导入多段 GPX 时选择要保存的轨迹段；独立地标会单独提示，不串到路线里。保留普通单段导入方式，遇到坐标无效、文件损坏或超限会说明原因。\n- 替换或清空未保存的路线前先确认；成功替换后，可在当前会话恢复一次旧草稿。迟到的规划结果不会覆盖较新的编辑。\n- 长轨迹转路线时保留首尾和闭环，并为体积较大的录制记录增加分片读取；遇到超过读取预算的记录会提示，不删除原数据。\n- GPX 导出保留航点信息，分享文件不会被另一个同名导出覆盖。地图搜索会区分无结果与服务失败。\n\n## 交互与性能\n\n- **悬浮底栏折射。** Android 13+ 在有背景源且允许渲染时，精细模式保留整条底栏的背景模糊，按住或横拖时只在镜片范围额外启用实时折射；流畅模式不启用底栏折射。低版本或省电限制下会降级。\n\n- 横拖悬浮底栏时，玻璃外壳和四个按钮一起弹性位移，反向及时响应，松手整条回弹归位；改进抽屉回弹中途再次拖动。补充键盘导航、部分大字体布局和主题配色对比。\n- 地图航点共享图标底图并独立绘制编号，不抽稀、不省略航点。\n- 壁纸导入只有读取和验证成功后才会替换旧图。\n\n## 验证及限制\n\n- 独立测试版在同一台 120 Hz Android 设备上完成升级与路线回归。以同一条 1,500 航点合成路线重复三轮，PSS 中位数约从 279.1 MiB 降至 158.5 MiB，帧耗时 P95 从 34 ms 降至 24 ms；不代表其他设备或所有场景都有相同变化。\n- 265 项自动化测试通过，一项旧版超大路线容量诊断在当前环境未复现而跳过。草稿的一次恢复只在当前会话有效，不等同于进程被系统结束后的持久恢复。\n\n本版更换签名。请只从仓库的 GitHub Releases 获取 APK，并核对对应 SHA-256。若系统拒绝覆盖安装，不要卸载旧版或清理数据，请保留现有安装并反馈。",
+  "releaseUrl": "https://github.com/Elysia-SHY/FakeGPS-next/releases/tag/v2.7.0",
+  "downloadUrl": "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.0/FakeGPS-next-v2.7.0-release.apk",
+  "downloadUrlVersioned": "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.0/FakeGPS-next-v2.7.0-release.apk",
+  "sha256": "f8ef5d292df5de1f31dd226a012d13902ce5386cbda23258fae3ebf159ae0725",
+  "sizeBytes": 4473972,
   "contact": "2224958076@qq.com",
   "homepage": "https://github.com/Elysia-SHY/FakeGPS-next",
   "mirrorUrls": [
-    "https://gh-proxy.com/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.6.0/FakeGPS-next-v2.6.0-release.apk",
-    "https://ghproxy.net/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.6.0/FakeGPS-next-v2.6.0-release.apk",
-    "https://gh.llkk.cc/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.6.0/FakeGPS-next-v2.6.0-release.apk",
-    "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.6.0/FakeGPS-next-v2.6.0-release.apk"
+    "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.0/FakeGPS-next-v2.7.0-release.apk",
+    "https://gh-proxy.com/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.0/FakeGPS-next-v2.7.0-release.apk",
+    "https://ghproxy.net/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.0/FakeGPS-next-v2.7.0-release.apk",
+    "https://gh.llkk.cc/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.0/FakeGPS-next-v2.7.0-release.apk"
   ]
 }

@@ -1,7 +1,7 @@
 # 开发者与协作者 (Authors & Contributors)
 
 > 本文件是 **FakeGPS-next** 的官方署名清单。
-> 版本号与变更记录分别以 [CHANGELOG.md](CHANGELOG.md)、[version-tracker.md](version-tracker.md) 为准。
+> 版本与历史改动见 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 
