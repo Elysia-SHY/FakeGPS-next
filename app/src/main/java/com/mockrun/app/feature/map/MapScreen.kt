@@ -9,11 +9,15 @@ import android.content.Context
 import android.content.Intent
 import android.location.Location
 import android.location.LocationManager
-import android.net.Uri
+import com.mockrun.app.feature.route.rememberGpxPickerLauncher
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.zIndex
+import org.osmdroid.views.overlay.Overlay
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -33,6 +37,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.unit.Dp
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.mockrun.app.feature.map.tabs.LocationControlPanel
@@ -56,7 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -211,18 +216,24 @@ fun MapScreen(
     mapViewModel: MapViewModel,
     simulationViewModel: SimulationViewModel,
     initialTab: MapTab = MapTab.LOCATION,
+    sharedMapBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop? = null,
     isTablet: Boolean = false,
     // 保留参数以兼容 AppNavigation 的调用点（navBar + 94 的旧硬编码值）。
     // 页内所有底部安全区已改由 ScreenInsets 实时推导，此值不再参与布局。
     @Suppress("UNUSED_PARAMETER")
     bottomBarPadding: Dp = 76.dp,
-    onNavigateToLibrary: () -> Unit = {}
+    onNavigateToLibrary: () -> Unit = {},
+    isTrackEntryVisible: () -> Boolean = { true },
+    onRestoreDraft: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    var activeMapTab by remember { mutableStateOf(initialTab) }
-    LaunchedEffect(initialTab) {
-        activeMapTab = initialTab
-    }
+    val pageActive = rememberTabVisibility()
+    val activeMapTab = initialTab
+    val routeFraction = animateFloatAsState(
+        if (initialTab == MapTab.ROUTE) 1f else 0f,
+        animationSpec = tween(260, easing = com.mockrun.app.core.designsystem.MotionTokens.EaseOutStrong), label = "mapTab"
+    )
+    val overlayCache = remember { MapOverlayCache() }
 
     var routeStage by remember { mutableStateOf(RouteStage.SELECTING) }
     // 模拟参数设置页的全部配置都跨会话保留：配速 / 运行方式落 SimParamStore，
@@ -263,6 +274,7 @@ fun MapScreen(
 
     val searchQuery by mapViewModel.searchQuery.collectAsState()
     val searchResults by mapViewModel.searchResults.collectAsState()
+    val searchError by mapViewModel.searchError.collectAsState()
     val isSearching by mapViewModel.isSearching.collectAsState()
 
     LaunchedEffect(simState.status, drawnWaypoints) {
@@ -365,15 +377,26 @@ fun MapScreen(
 
     // 中央 Pin 固定在屏幕中心；抽屉实测高度只用于计算覆盖后的淡出透明度。
     var mapBoxHeightPx by remember { mutableIntStateOf(0) }
-    var bottomPanelHeightPx by remember { mutableIntStateOf(0) }
+    var locationHeight by remember { mutableIntStateOf(0) }
+    var routeHeight by remember { mutableIntStateOf(0) }
+    val bottomPanelHeightPx by remember {
+        derivedStateOf {
+            when {
+                locationHeight == 0 -> routeHeight
+                routeHeight == 0 -> locationHeight
+                else -> (locationHeight + (routeHeight - locationHeight) * routeFraction.value).toInt()
+            }
+        }
+    }
     // 顶部控件簇（状态栏 + 地址条 + 定位页的应用分流胶囊行）的实测高度。
     // 与 bottomPanelHeightPx 一起构成本页「地图可用区」的上下边界：
     // 右列悬浮控件的顶边限制线与底部抽屉的高度上限都由它推导。
+    var primaryHeightPx by remember { mutableIntStateOf(0) }
     var topChromeHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val isLiquidGlass = LocalLiquidGlassEnabled.current
     val selectionColors = AppSelectionColors.current
-    val pageBackdrop = if (isLiquidGlass) rememberLayerBackdrop() else null
+    val pageBackdrop = sharedMapBackdrop ?: if (isLiquidGlass) rememberLayerBackdrop() else null
 
     // 顶部安全区高度（只用于 onGloballyPositioned 首次回填之前的兜底估算）。
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -390,12 +413,9 @@ fun MapScreen(
     }
     // The location drawer may expand under the secondary app-diversion capsule row, but never
     // under the primary address/tool card. Route mode has no secondary row.
-    val panelTopChromeHeight = if (activeMapTab == MapTab.LOCATION) {
-        (topChromeHeight - TOP_CAPSULE_ROW_HEIGHT)
-            .coerceAtLeast(statusBarTop + TOP_ICON_ROW_HEIGHT)
-    } else {
-        topChromeHeight
-    }
+    val panelTopChromeHeight = statusBarTop + if (primaryHeightPx > 0) {
+        with(density) { primaryHeightPx.toDp() }
+    } else TOP_ICON_ROW_HEIGHT + 8.dp
 
     // 右列顶边不得越过的限制线 = 顶部控件簇实测底边 + 呼吸。
     // 旧实现写死「状态栏 + 56dp 图标行 + 12dp」，漏掉了定位页第二行的应用分流胶囊行
@@ -550,7 +570,7 @@ fun MapScreen(
     }
 
     LaunchedEffect(activeMapTab, mapViewRef) {
-        bottomPanelHeightPx = 0
+        updateCenterJob?.cancel()
         val mapView = mapViewRef ?: return@LaunchedEffect
         val target = if (activeMapTab == MapTab.LOCATION) {
             locationAimingCoord
@@ -562,20 +582,16 @@ fun MapScreen(
         } else {
             CoordinateConverter.wgs84ToGcj02(target.first, target.second)
         }
-        mapView.controller.setCenter(GeoPoint(displayLat, displayLon))
-        mapView.invalidate()
+        val targetPixel = mapView.projection.toPixels(GeoPoint(displayLat, displayLon), null)
+        if (kotlin.math.abs(targetPixel.x - mapView.width / 2) > 1 ||
+            kotlin.math.abs(targetPixel.y - mapView.height / 2) > 1) {
+            mapView.controller.setCenter(GeoPoint(displayLat, displayLon))
+            mapView.invalidate()
+        }
     }
 
-    val gpxPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        uri?.let {
-            mapViewModel.importGpx(context, it, "导入GPX路线") { count ->
-                if (count < 2) {
-                    Toast.makeText(context, "GPX 解析失败或点数不足", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
+    val gpxPickerLauncher = rememberGpxPickerLauncher(mapViewModel) {
+        if (routeStage != RouteStage.RUNNING) routeStage = RouteStage.READY
     }
 
     /** The crosshair is fixed at the map centre, so the aiming coordinate is the centre point. */
@@ -615,11 +631,29 @@ fun MapScreen(
     val latestMapType = rememberUpdatedState(currentMapType)
 
     val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(pageActive, mapViewRef, lifecycleOwner) {
+        val map = mapViewRef ?: return@LaunchedEffect
+        var pausedForTab = false
+        snapshotFlow { pageActive.value }.collectLatest { active ->
+            if (!active) {
+                updateCenterJob?.cancel()
+                // Keep the outgoing frame intact until its exit finishes.
+                delay(200)
+                map.onPause()
+                pausedForTab = true
+            } else if (pausedForTab) {
+                pausedForTab = false
+                if (lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                    map.onResume()
+                }
+            }
+        }
+    }
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
-                    mapViewRef?.onResume()
+                    if (pageActive.value) mapViewRef?.onResume()
                     coroutineScope.launch { simulationViewModel.refreshRootAvailability() }
                     // 从系统设置里补授定位权限回来时，首屏要立刻跟上真实位置。
                     if (!realLocationApplied && !hasUserTookOverCamera && hasLocationPermission(context)) {
@@ -640,7 +674,7 @@ fun MapScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .onGloballyPositioned { mapBoxHeightPx = it.size.height }
+            .onSizeChanged { mapBoxHeightPx = it.height }
     ) {
         // The page content is captured once by AppNavigation's shared Backdrop.
         // Map chrome must stay a sibling of that source, never sample itself.
@@ -724,6 +758,7 @@ fun MapScreen(
                     }
                 },
                 update = { mapView ->
+                    if (!pageActive.value) return@AndroidView
                     val isGcjMap = currentMapType != MapSourceType.OPEN_STREET_MAP
 
                     // 0. Dynamic Apple Maps Dark Mode / Night Map Filter
@@ -732,11 +767,6 @@ fun MapScreen(
                     } else {
                         mapView.overlayManager.tilesOverlay.setColorFilter(null)
                     }
-
-                    // Overlay ownership is exclusive: every update clears both marker and polyline
-                    // layers, then redraws only the active page's mode.
-                    mapView.overlays.filterIsInstance<Polyline>().forEach(mapView.overlays::remove)
-                    mapView.overlays.filterIsInstance<Marker>().forEach(mapView.overlays::remove)
 
                     fun displayPoint(latitude: Double, longitude: Double): GeoPoint {
                         return if (isGcjMap) {
@@ -747,147 +777,173 @@ fun MapScreen(
                         }
                     }
 
-                    when (mapOverlayMode) {
-                        MapOverlayMode.ROUTE -> {
-                            if (drawnWaypoints.size >= 2) {
-                                val polyline = Polyline().apply {
-                                    setPoints(drawnWaypoints.map {
-                                        displayPoint(it.latitude, it.longitude)
-                                    })
-                                    outlinePaint.color = android.graphics.Color.parseColor("#34C759")
-                                    outlinePaint.strokeWidth = 12f
-                                }
-                                mapView.overlays.add(polyline)
-                            }
-
-                            drawnWaypoints.forEachIndexed { index, waypoint ->
-                                val isTerminal = index == 0 || index == drawnWaypoints.lastIndex
-                                val waypointMarker = Marker(mapView).apply {
-                                    position = displayPoint(waypoint.latitude, waypoint.longitude)
-                                    icon = MapPinHelper.getWaypointPin(context, index + 1, isTerminal)
-                                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                                    title = "航点 ${index + 1}"
-                                    snippet = "${"%.5f".format(waypoint.latitude)}, ${"%.5f".format(waypoint.longitude)}"
-                                }
-                                mapView.overlays.add(waypointMarker)
-                            }
-
-                            simState.currentWayPoint?.let { progress ->
-                                val runner = Marker(mapView).apply {
-                                    position = displayPoint(progress.latitude, progress.longitude)
-                                    icon = MapPinHelper.getRunnerPin(context)
-                                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                                    title = "路线巡航实时位置"
-                                    rotation = simState.bearing
-                                }
-                                mapView.overlays.add(runner)
-                            }
-
-                            roadOrigin?.let { origin ->
-                                val marker = Marker(mapView).apply {
-                                    position = displayPoint(origin.latitude, origin.longitude)
-                                    icon = MapPinHelper.getOriginPin(context)
-                                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                                    title = "沿路规划起点"
-                                }
-                                mapView.overlays.add(marker)
-                            }
-                            roadDestination?.let { destination ->
-                                val marker = Marker(mapView).apply {
-                                    position = displayPoint(destination.latitude, destination.longitude)
-                                    icon = MapPinHelper.getDestinationPin(context)
-                                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                                    title = "沿路规划终点"
-                                }
-                                mapView.overlays.add(marker)
-                            }
-                        }
-
-                        MapOverlayMode.SINGLE_LOCATION -> {
-                            val activePoint = pointMockLocation
-                            if (activePoint != null) {
-                                val marker = Marker(mapView).apply {
-                                    position = displayPoint(activePoint.latitude, activePoint.longitude)
-                                    icon = MapPinHelper.getActiveMockPin(context)
-                                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                                    title = "虚拟定位驻留点"
-                                }
-                                mapView.overlays.add(marker)
-                            } else {
-                                selectedTargetLocation?.let { target ->
-                                    val marker = Marker(mapView).apply {
-                                        position = displayPoint(target.latitude, target.longitude)
-                                        icon = MapPinHelper.getSelectedPin(context)
-                                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                                        title = "当前目标虚拟定位点"
-                                    }
-                                    mapView.overlays.add(marker)
-                                }
-                            }
-
-                            if (isJoystickRunning) {
-                                joystickLocation?.let { joystick ->
-                                    val marker = Marker(mapView).apply {
-                                        position = displayPoint(joystick.latitude, joystick.longitude)
-                                        icon = MapPinHelper.getJoystickPin(context)
-                                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                                        title = "万向摇杆位置"
-                                    }
-                                    mapView.overlays.add(marker)
-                                }
-                            }
-
-                            multiTargetRules.filter { it.isEnabled }.forEach { rule ->
-                                val colorInt = runCatching { android.graphics.Color.parseColor(rule.colorHex) }
-                                    .logFailure(
-                                        "MapScreen",
-                                        "parse rule color (${rule.appName})",
-                                        Diag.Level.DEBUG
-                                    )
-                                    .getOrDefault(android.graphics.Color.parseColor("#007AFF"))
-                                val marker = Marker(mapView).apply {
-                                    position = displayPoint(rule.latitude, rule.longitude)
-                                    icon = MapPinHelper.getAppPin(context, colorInt)
-                                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                                    title = "${rule.appName} · 分流定位"
-                                    snippet = "坐标: ${"%.5f".format(rule.latitude)}, ${"%.5f".format(rule.longitude)}"
-                                    setOnMarkerClickListener { _, _ ->
-                                        simulationViewModel.setActiveTargetKey(rule.key)
-                                        locationAimingCoord = rule.latitude to rule.longitude
-                                        mapView.controller.animateTo(
-                                            displayPoint(rule.latitude, rule.longitude)
-                                        )
-                                        true
-                                    }
-                                }
-                                mapView.overlays.add(marker)
-                            }
-
-                            val realLoc = userRealLocation
-                                ?: realPhysicalLocation?.let { it.latitude to it.longitude }
-                            realLoc?.let { (latitude, longitude) ->
-                                val marker = Marker(mapView).apply {
-                                    position = displayPoint(latitude, longitude)
-                                    icon = MapPinHelper.getRealLocationPuck(context)
-                                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                                    title = "当前真实物理位置"
-                                    snippet = "硬件 GPS 坐标: ${"%.5f".format(latitude)}, ${"%.5f".format(longitude)}"
-                                    setOnMarkerClickListener { _, _ ->
-                                        locationAimingCoord = latitude to longitude
-                                        simulationViewModel.updateSelectedTarget(latitude, longitude)
-                                        true
-                                    }
-                                }
-                                mapView.overlays.add(marker)
-                            }
-                        }
+                    val key = if (mapOverlayMode == MapOverlayMode.ROUTE) {
+                        listOf(mapOverlayMode, currentMapType, drawnWaypoints, roadOrigin, roadDestination)
+                    } else {
+                        listOf(mapOverlayMode, currentMapType, pointMockLocation, selectedTargetLocation,
+                            isJoystickRunning, joystickLocation, multiTargetRules, userRealLocation,
+                            realPhysicalLocation?.latitude, realPhysicalLocation?.longitude)
                     }
+                    val staticChanged = overlayCache.key != key
+                    if (staticChanged) {
+                        val items = mutableListOf<Overlay>()
+                        when (mapOverlayMode) {
+                            MapOverlayMode.ROUTE -> {
+                                if (drawnWaypoints.size >= 2) {
+                                    val polyline = Polyline().apply {
+                                        setPoints(drawnWaypoints.map {
+                                            displayPoint(it.latitude, it.longitude)
+                                        })
+                                        outlinePaint.color = android.graphics.Color.parseColor("#34C759")
+                                        outlinePaint.strokeWidth = 12f
+                                    }
+                                    items.add(polyline)
+                                }
 
+                                drawnWaypoints.forEachIndexed { index, waypoint ->
+                                    val isTerminal = index == 0 || index == drawnWaypoints.lastIndex
+                                    val waypointMarker = Marker(mapView).apply {
+                                        position = displayPoint(waypoint.latitude, waypoint.longitude)
+                                        icon = MapPinHelper.getWaypointPin(context, index + 1, isTerminal)
+                                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                                        title = "航点 ${index + 1}"
+                                        snippet = "${"%.5f".format(waypoint.latitude)}, ${"%.5f".format(waypoint.longitude)}"
+                                    }
+                                    items.add(waypointMarker)
+                                }
+
+                                roadOrigin?.let { origin ->
+                                    val marker = Marker(mapView).apply {
+                                        position = displayPoint(origin.latitude, origin.longitude)
+                                        icon = MapPinHelper.getOriginPin(context)
+                                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                                        title = "沿路规划起点"
+                                    }
+                                    items.add(marker)
+                                }
+                                roadDestination?.let { destination ->
+                                    val marker = Marker(mapView).apply {
+                                        position = displayPoint(destination.latitude, destination.longitude)
+                                        icon = MapPinHelper.getDestinationPin(context)
+                                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                                        title = "沿路规划终点"
+                                    }
+                                    items.add(marker)
+                                }
+                            }
+
+                            MapOverlayMode.SINGLE_LOCATION -> {
+                                val activePoint = pointMockLocation
+                                if (activePoint != null) {
+                                    val marker = Marker(mapView).apply {
+                                        position = displayPoint(activePoint.latitude, activePoint.longitude)
+                                        icon = MapPinHelper.getActiveMockPin(context)
+                                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                                        title = "虚拟定位驻留点"
+                                    }
+                                    items.add(marker)
+                                } else {
+                                    selectedTargetLocation?.let { target ->
+                                        val marker = Marker(mapView).apply {
+                                            position = displayPoint(target.latitude, target.longitude)
+                                            icon = MapPinHelper.getSelectedPin(context)
+                                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                                            title = "当前目标虚拟定位点"
+                                        }
+                                        items.add(marker)
+                                    }
+                                }
+
+                                if (isJoystickRunning) {
+                                    joystickLocation?.let { joystick ->
+                                        val marker = Marker(mapView).apply {
+                                            position = displayPoint(joystick.latitude, joystick.longitude)
+                                            icon = MapPinHelper.getJoystickPin(context)
+                                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                                            title = "万向摇杆位置"
+                                        }
+                                        items.add(marker)
+                                    }
+                                }
+
+                                multiTargetRules.filter { it.isEnabled }.forEach { rule ->
+                                    val colorInt = runCatching { android.graphics.Color.parseColor(rule.colorHex) }
+                                        .logFailure(
+                                            "MapScreen",
+                                            "parse rule color (${rule.appName})",
+                                            Diag.Level.DEBUG
+                                        )
+                                        .getOrDefault(android.graphics.Color.parseColor("#007AFF"))
+                                    val marker = Marker(mapView).apply {
+                                        position = displayPoint(rule.latitude, rule.longitude)
+                                        icon = MapPinHelper.getAppPin(context, colorInt)
+                                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                                        title = "${rule.appName} · 分流定位"
+                                        snippet = "坐标: ${"%.5f".format(rule.latitude)}, ${"%.5f".format(rule.longitude)}"
+                                        setOnMarkerClickListener { _, _ ->
+                                            simulationViewModel.setActiveTargetKey(rule.key)
+                                            locationAimingCoord = rule.latitude to rule.longitude
+                                            mapView.controller.animateTo(
+                                                displayPoint(rule.latitude, rule.longitude)
+                                            )
+                                            true
+                                        }
+                                    }
+                                    items.add(marker)
+                                }
+
+                                val realLoc = userRealLocation
+                                    ?: realPhysicalLocation?.let { it.latitude to it.longitude }
+                                realLoc?.let { (latitude, longitude) ->
+                                    val marker = Marker(mapView).apply {
+                                        position = displayPoint(latitude, longitude)
+                                        icon = MapPinHelper.getRealLocationPuck(context)
+                                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                                        title = "当前真实物理位置"
+                                        snippet = "硬件 GPS 坐标: ${"%.5f".format(latitude)}, ${"%.5f".format(longitude)}"
+                                        setOnMarkerClickListener { _, _ ->
+                                            locationAimingCoord = latitude to longitude
+                                            simulationViewModel.updateSelectedTarget(latitude, longitude)
+                                            true
+                                        }
+                                    }
+                                    items.add(marker)
+                                }
+                            }
+                        }
+
+                        // Batch changes to osmdroid's copy-on-write overlay list. The map
+                        // owns one permanent touch receiver, followed by this tab's markers.
+                        val receiver = mapView.overlays.filterIsInstance<MapEventsOverlay>()
+                        mapView.overlays.clear()
+                        mapView.overlays.addAll(receiver + items)
+                        overlayCache.key = key
+                        overlayCache.runner = null
+                    }
+                    val point = simState.currentWayPoint.takeIf { mapOverlayMode == MapOverlayMode.ROUTE }
+                    if (point != null) {
+                        val runner = overlayCache.runner ?: Marker(mapView).apply {
+                            icon = MapPinHelper.getRunnerPin(context)
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            title = "路线巡航实时位置"
+                            mapView.overlays.add(this)
+                            overlayCache.runner = this
+                        }
+                        runner.position = displayPoint(point.latitude, point.longitude)
+                        runner.rotation = simState.bearing
+                    } else if (overlayCache.runner != null) {
+                        mapView.overlays.remove(overlayCache.runner)
+                        overlayCache.runner = null
+                    } else if (!staticChanged) {
+                        return@AndroidView
+                    }
                     mapView.invalidate()
                 },
                 onRelease = { mapView ->
                     updateCenterJob?.cancel()
                     mapView.overlays.clear()
+                    overlayCache.key = null
+                    overlayCache.runner = null
                     mapView.onDetach()
                     if (mapViewRef === mapView) {
                         mapViewRef = null
@@ -933,12 +989,13 @@ fun MapScreen(
                     // 实测顶部控件簇高度（含 statusBarsPadding 的安全区），
                     // 作为「地图可用区」上边界、右列顶边限制线与抽屉高度上限的输入。
                     // 必须挂在 statusBarsPadding() 之前：挂在之后量到的是不含状态栏的内容高。
-                    .onGloballyPositioned { topChromeHeightPx = it.size.height }
+                    .onSizeChanged { topChromeHeightPx = it.height }
                     .statusBarsPadding()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onSizeChanged { primaryHeightPx = it.height }
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -988,6 +1045,11 @@ fun MapScreen(
                             Column(
                                 modifier = Modifier
                                     .weight(1f, fill = false)
+                                    .graphicsLayer {
+                                        val distance = if (activeMapTab == MapTab.ROUTE) 1f - routeFraction.value else -routeFraction.value
+                                        translationX = 12.dp.toPx() * distance
+                                        alpha = 1f - 0.6f * kotlin.math.abs(distance)
+                                    }
                                     .semantics(mergeDescendants = true) {
                                         contentDescription = "当前目标：$topTitle。当前状态：$topStateText。当前地址：$currentAddressText"
                                     }
@@ -1027,7 +1089,12 @@ fun MapScreen(
                         elevation = 3.dp
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                .graphicsLayer {
+                                    val remaining = if (activeMapTab == MapTab.ROUTE) 1f - routeFraction.value else routeFraction.value
+                                    translationX = remaining * 14.dp.toPx()
+                                    alpha = 1f - 0.45f * remaining
+                                },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             // Map Layer Selector (唯一的地图API底图切换入口)
@@ -1085,51 +1152,60 @@ fun MapScreen(
 
                             // 轨迹录制入口（v2.4.1）：录真实 GPS 成路线，**不依赖先规划航点**
                             if (activeMapTab == MapTab.ROUTE) {
-                                IconButton(
-                                    onClick = { showTrackScreen = true },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.RadioButtonChecked,
-                                        contentDescription = "轨迹录制",
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-
-                            // 「更多」菜单：路线页的沿路规划与 GPX 导入合并到这里
-                            if (activeMapTab == MapTab.ROUTE) {
-                                Box {
+                                Row {
                                     IconButton(
-                                        onClick = { showMoreToolsMenu = true },
+                                        onClick = { showTrackScreen = true },
                                         modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(
-                                            Icons.Default.MoreVert,
-                                            contentDescription = "更多路线工具",
+                                            imageVector = Icons.Default.RadioButtonChecked,
+                                            contentDescription = "轨迹录制",
                                             tint = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
-                                    DropdownMenu(
-                                        expanded = showMoreToolsMenu,
-                                        onDismissRequest = { showMoreToolsMenu = false }
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("沿路规划", color = MaterialTheme.colorScheme.onSurface) },
-                                            onClick = {
-                                                showMoreToolsMenu = false
-                                                showRoadRouteDialog = true
+
+                                    // 「更多」菜单：路线页的沿路规划与 GPX 导入合并到这里
+                                    Box {
+                                        IconButton(
+                                            onClick = { showMoreToolsMenu = true },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.MoreVert,
+                                                contentDescription = "更多路线工具",
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = showMoreToolsMenu,
+                                            onDismissRequest = { showMoreToolsMenu = false }
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("沿路规划", color = MaterialTheme.colorScheme.onSurface) },
+                                                onClick = {
+                                                    showMoreToolsMenu = false
+                                                    showRoadRouteDialog = true
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("导入 GPX 文件", color = MaterialTheme.colorScheme.onSurface) },
+                                                onClick = {
+                                                    showMoreToolsMenu = false
+                                                    gpxPickerLauncher.launch(arrayOf("*/*"))
+                                                }
+                                            )
+                                            if (onRestoreDraft != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text("恢复上一个路线草稿") },
+                                                    onClick = {
+                                                        showMoreToolsMenu = false
+                                                        onRestoreDraft()
+                                                    }
+                                                )
                                             }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("导入 GPX 文件", color = MaterialTheme.colorScheme.onSurface) },
-                                            onClick = {
-                                                showMoreToolsMenu = false
-                                                gpxPickerLauncher.launch(arrayOf("*/*"))
-                                            }
-                                        )
+                                        }
                                     }
                                 }
                             }
@@ -1142,7 +1218,11 @@ fun MapScreen(
                     LazyRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .graphicsLayer {
+                                alpha = 1f - routeFraction.value
+                                translationY = -12.dp.toPx() * routeFraction.value
+                            },
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1507,217 +1587,220 @@ fun MapScreen(
             // =================================================================
             // 6. Bottom Panels (LocationControlPanel or RouteBottomPanel)
             // =================================================================
-            if (activeMapTab == MapTab.LOCATION) {
-                LocationControlPanel(
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                    topChromeHeight = panelTopChromeHeight,
-                    onPanelHeightChanged = { height ->
-                        bottomPanelHeightPx = height
-                    },
-                    isMockActive = isPointMockActive || isJoystickRunning,
-                    latitude = activeCoord.first,
-                    longitude = activeCoord.second,
-                    address = currentAddressText,
-                    searchQuery = searchQuery,
-                    searchResults = searchResults,
-                    isSearching = isSearching,
-                    // 两类收藏各自取 MapViewModel 的派生流，不做静默合并：
-                    // 地点收藏 = waypoints.size <= 1（bookmarkedLocations），
-                    // 路线收藏 = waypoints.size >= 2（savedTracks）。
-                    savedLocations = bookmarkedLocations,
-                    savedTracks = savedTracks,
-                    activeRule = multiTargetRules.find { it.key == activeTargetKey },
-                    onSetTargetLocation = { rule ->
-                        if (!rule.isEnabled) {
-                            simulationViewModel.toggleMultiTargetRule(rule.key, true)
-                        }
-                        simulationViewModel.updateMultiTargetLocation(rule.key, activeCoord.first, activeCoord.second)
-                        Toast.makeText(context, "已设为【${rule.appName}】分流定位点：$currentAddressText", Toast.LENGTH_SHORT).show()
-                    },
-                    onToggleTargetRule = { rule, isChecked ->
-                        simulationViewModel.toggleMultiTargetRule(rule.key, isChecked)
-                        val status = if (isChecked) "已开启" else "已暂停"
-                        Toast.makeText(context, "【${rule.appName}】独立分流${status}", Toast.LENGTH_SHORT).show()
-                    },
-                    onClearActiveTarget = {
-                        simulationViewModel.setActiveTargetKey(null)
-                    },
-                    onSearchQueryChange = { mapViewModel.performSearch(it) },
-                    onSearchResultSelect = { item ->
-                        val isGcj = currentMapType != MapSourceType.OPEN_STREET_MAP
-                        val (dispLat, dispLon) = if (isGcj) CoordinateConverter.wgs84ToGcj02(item.latitude, item.longitude) else (item.latitude to item.longitude)
-                        hasUserTookOverCamera = true
-                        mapViewRef?.controller?.apply {
-                            setZoom(16.5)
-                            animateTo(GeoPoint(dispLat, dispLon))
-                        }
-                        simulationViewModel.updateSelectedTarget(item.latitude, item.longitude)
-                        locationAimingCoord = item.latitude to item.longitude
-                        mapViewModel.clearSearch()
-                    },
-                    onClearSearch = { mapViewModel.clearSearch() },
-                    onStartMock = {
-                        ensurePermissionAndStart {
-                            simulationViewModel.startPointMock(context, activeCoord.first, activeCoord.second)
-                            Toast.makeText(context, "虚拟定位已开启！", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onStopMock = {
-                        simulationViewModel.stopPointMock(context)
-                        if (isJoystickRunning) {
-                            context.stopService(Intent(context, com.mockrun.app.core.location.FloatingJoystickService::class.java))
-                        }
-                        Toast.makeText(context, "已停止虚拟定位", Toast.LENGTH_SHORT).show()
-                    },
-                    onResetRealLocation = {
-                        hasUserTookOverCamera = true
-                        if (isPointMockActive) simulationViewModel.stopPointMock(context)
-                        if (simState.status is com.mockrun.app.domain.model.SimulationStatus.Running) simulationViewModel.stopSimulation(context)
-                        CoordinateConverter.clearSavedRealLocation(context)
-                        com.mockrun.app.core.location.MockLocationEngine.forceCleanAllTestProviders(context)
-                        CoordinateConverter.requestFreshLocation(context) { freshLat, freshLon ->
-                            userRealLocation = freshLat to freshLon
-                            simulationViewModel.updateRealPhysicalLocation(freshLat, freshLon)
-                        }
-                        val real = CoordinateConverter.getRealDeviceLocation(context) ?: userRealLocation
-                        if (real != null) {
-                            userRealLocation = real
-                            simulationViewModel.updateRealPhysicalLocation(real.first, real.second)
-                            simulationViewModel.updateSelectedTarget(real.first, real.second)
-                            locationAimingCoord = real
-                            val isGcj = currentMapType != MapSourceType.OPEN_STREET_MAP
-                            val (tLat, tLon) = if (isGcj) CoordinateConverter.wgs84ToGcj02(real.first, real.second) else real
-                            mapViewRef?.controller?.apply {
-                                setZoom(16.5)
-                                animateTo(GeoPoint(tLat, tLon))
-                            }
-                            Toast.makeText(context, "已复位至真机物理位置", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onSaveLocation = {
-                        // 收藏作用于十字准星坐标，与 drawnWaypoints 无关：
-                        // 定位标签下从未绘制航线，必须走单点收藏入库，否则静默失败。
-                        val (bookmarkLat, bookmarkLon) = activeCoord
-                        val addressLabel = currentAddressText
-                            .takeIf { it.isNotBlank() && it != ADDRESS_PLACEHOLDER && it != "无效坐标" }
-                            ?: "%.6f, %.6f".format(bookmarkLat, bookmarkLon)
-                        mapViewModel.saveLocationPoint(
-                            latitude = bookmarkLat,
-                            longitude = bookmarkLon,
-                            name = "收藏地点: ${addressLabel.take(50)}"
-                        ) { saved ->
-                            Toast.makeText(
-                                context,
-                                if (saved) "已收藏当前位置" else "收藏失败，请重试",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    },
-                    onSelectSavedRoute = { route ->
-                        val first = route.waypoints.firstOrNull()
-                        if (first != null) {
-                            val (selectedLat, selectedLon) = if (route.waypoints.size <= 1) {
-                                BookmarkLocationOffset.resolve(
-                                    latitude = first.latitude,
-                                    longitude = first.longitude,
-                                    settings = bookmarkOffsetSettings
-                                )
-                            } else {
-                                first.latitude to first.longitude
-                            }
-                            hasUserTookOverCamera = true
-                            locationAimingCoord = selectedLat to selectedLon
-                            simulationViewModel.updateSelectedTarget(selectedLat, selectedLon)
-                            val isGcj = currentMapType != MapSourceType.OPEN_STREET_MAP
-                            val (dispLat, dispLon) = if (isGcj) {
-                                CoordinateConverter.wgs84ToGcj02(selectedLat, selectedLon)
-                            } else {
-                                selectedLat to selectedLon
-                            }
-                            mapViewRef?.let { mapView ->
-                                skipNextMapCenterSync = true
-                                updateCenterJob?.cancel()
-                                mapView.controller.animateTo(GeoPoint(dispLat, dispLon))
-                            }
-                        }
+            // Keep each drawer's editor and scroll position alive. Only place the visible
+            // drawer at rest. During the transition, interpolate the side controls in sync.
+            val locationActive = activeMapTab == MapTab.LOCATION
+            LocationControlPanel(
+                modifier = Modifier.mapPanelMotion(locationActive, false, routeFraction),
+                topChromeHeight = panelTopChromeHeight,
+                onPanelHeightChanged = { height ->
+                    if (height > 0) locationHeight = height
+                },
+                isMockActive = isPointMockActive || isJoystickRunning,
+                latitude = locationAimingCoord.first,
+                longitude = locationAimingCoord.second,
+                address = currentAddressText,
+                searchQuery = if (locationActive) searchQuery else "",
+                searchResults = if (locationActive) searchResults else emptyList(),
+                isSearching = locationActive && isSearching,
+                searchError = if (locationActive) searchError else null,
+                // 两类收藏各自取 MapViewModel 的派生流，不做静默合并：
+                // 地点收藏 = waypoints.size <= 1（bookmarkedLocations），
+                // 路线收藏 = waypoints.size >= 2（savedTracks）。
+                savedLocations = bookmarkedLocations,
+                savedTracks = savedTracks,
+                activeRule = multiTargetRules.find { it.key == activeTargetKey },
+                onSetTargetLocation = { rule ->
+                    if (!rule.isEnabled) {
+                        simulationViewModel.toggleMultiTargetRule(rule.key, true)
                     }
-                )
-            } else if (activeMapTab == MapTab.ROUTE) {
-                RouteBottomPanel(
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                    topChromeHeight = topChromeHeight,
-                    onPanelHeightChanged = { height ->
-                        bottomPanelHeightPx = height
-                    },
-                    stage = routeStage,
-                    waypoints = drawnWaypoints,
-                    simState = simState,
-                    selectedSpeed = selectedSpeed,
-                    searchQuery = searchQuery,
-                    searchResults = searchResults,
-                    isSearching = isSearching,
-                    onSearchQueryChange = { mapViewModel.performSearch(it) },
-                    onSearchResultSelect = { item ->
+                    simulationViewModel.updateMultiTargetLocation(rule.key, locationAimingCoord.first, locationAimingCoord.second)
+                    Toast.makeText(context, "已设为【${rule.appName}】分流定位点：$currentAddressText", Toast.LENGTH_SHORT).show()
+                },
+                onToggleTargetRule = { rule, isChecked ->
+                    simulationViewModel.toggleMultiTargetRule(rule.key, isChecked)
+                    val status = if (isChecked) "已开启" else "已暂停"
+                    Toast.makeText(context, "【${rule.appName}】独立分流${status}", Toast.LENGTH_SHORT).show()
+                },
+                onClearActiveTarget = {
+                    simulationViewModel.setActiveTargetKey(null)
+                },
+                onSearchQueryChange = { mapViewModel.performSearch(it) },
+                onSearchResultSelect = { item ->
+                    val isGcj = currentMapType != MapSourceType.OPEN_STREET_MAP
+                    val (dispLat, dispLon) = if (isGcj) CoordinateConverter.wgs84ToGcj02(item.latitude, item.longitude) else (item.latitude to item.longitude)
+                    hasUserTookOverCamera = true
+                    mapViewRef?.controller?.apply {
+                        setZoom(16.5)
+                        animateTo(GeoPoint(dispLat, dispLon))
+                    }
+                    simulationViewModel.updateSelectedTarget(item.latitude, item.longitude)
+                    locationAimingCoord = item.latitude to item.longitude
+                    mapViewModel.clearSearch()
+                },
+                onClearSearch = { mapViewModel.clearSearch() },
+                onStartMock = {
+                    ensurePermissionAndStart {
+                        simulationViewModel.startPointMock(context, locationAimingCoord.first, locationAimingCoord.second)
+                        Toast.makeText(context, "虚拟定位已开启！", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onStopMock = {
+                    simulationViewModel.stopPointMock(context)
+                    if (isJoystickRunning) {
+                        context.stopService(Intent(context, com.mockrun.app.core.location.FloatingJoystickService::class.java))
+                    }
+                    Toast.makeText(context, "已停止虚拟定位", Toast.LENGTH_SHORT).show()
+                },
+                onResetRealLocation = {
+                    hasUserTookOverCamera = true
+                    if (isPointMockActive) simulationViewModel.stopPointMock(context)
+                    if (simState.status is com.mockrun.app.domain.model.SimulationStatus.Running) simulationViewModel.stopSimulation(context)
+                    CoordinateConverter.clearSavedRealLocation(context)
+                    com.mockrun.app.core.location.MockLocationEngine.forceCleanAllTestProviders(context)
+                    CoordinateConverter.requestFreshLocation(context) { freshLat, freshLon ->
+                        userRealLocation = freshLat to freshLon
+                        simulationViewModel.updateRealPhysicalLocation(freshLat, freshLon)
+                    }
+                    val real = CoordinateConverter.getRealDeviceLocation(context) ?: userRealLocation
+                    if (real != null) {
+                        userRealLocation = real
+                        simulationViewModel.updateRealPhysicalLocation(real.first, real.second)
+                        simulationViewModel.updateSelectedTarget(real.first, real.second)
+                        locationAimingCoord = real
                         val isGcj = currentMapType != MapSourceType.OPEN_STREET_MAP
-                        val (dispLat, dispLon) = if (isGcj) CoordinateConverter.wgs84ToGcj02(item.latitude, item.longitude) else (item.latitude to item.longitude)
-                        hasUserTookOverCamera = true
+                        val (tLat, tLon) = if (isGcj) CoordinateConverter.wgs84ToGcj02(real.first, real.second) else real
                         mapViewRef?.controller?.apply {
                             setZoom(16.5)
-                            animateTo(GeoPoint(dispLat, dispLon))
+                            animateTo(GeoPoint(tLat, tLon))
                         }
-                        routeAimingCoord = item.latitude to item.longitude
-                        mapViewModel.clearSearch()
-                    },
-                    onClearSearch = { mapViewModel.clearSearch() },
-                    onAddWaypoint = {
-                        mapViewModel.addWaypoint(activeCoord.first, activeCoord.second)
-                    },
-                    onFinishSelecting = {
-                        if (drawnWaypoints.size >= 2) {
-                            routeStage = RouteStage.READY
-                        }
-                    },
-                    onUndoWaypoint = {
-                        mapViewModel.removeLastWaypoint()
-                    },
-                    onClearWaypoints = {
-                        mapViewModel.clearWaypoints()
-                        routeStage = RouteStage.SELECTING
-                    },
-                    onReselect = {
-                        routeStage = RouteStage.SELECTING
-                    },
-                    onOpenConfig = {
-                        showRouteConfigDialog = true
-                    },
-                    onSaveRoute = {
-                        showSaveDialog = true
-                    },
-                    onStartSimulation = {
-                        ensurePermissionAndStart {
-                            val base = mapViewModel.selectedRoute.value ?: com.mockrun.app.domain.model.Route(
-                                name = "规划路线 (${drawnWaypoints.size}点)",
-                                waypoints = drawnWaypoints
+                        Toast.makeText(context, "已复位至真机物理位置", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onSaveLocation = {
+                    // 收藏作用于十字准星坐标，与 drawnWaypoints 无关：
+                    // 定位标签下从未绘制航线，必须走单点收藏入库，否则静默失败。
+                    val (bookmarkLat, bookmarkLon) = locationAimingCoord
+                    val addressLabel = currentAddressText
+                        .takeIf { it.isNotBlank() && it != ADDRESS_PLACEHOLDER && it != "无效坐标" }
+                        ?: "%.6f, %.6f".format(bookmarkLat, bookmarkLon)
+                    mapViewModel.saveLocationPoint(
+                        latitude = bookmarkLat,
+                        longitude = bookmarkLon,
+                        name = "收藏地点: ${addressLabel.take(50)}"
+                    ) { saved ->
+                        Toast.makeText(
+                            context,
+                            if (saved) "已收藏当前位置" else "收藏失败，请重试",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
+                onSelectSavedRoute = { route ->
+                    val first = route.waypoints.firstOrNull()
+                    if (first != null) {
+                        val (selectedLat, selectedLon) = if (route.waypoints.size <= 1) {
+                            BookmarkLocationOffset.resolve(
+                                latitude = first.latitude,
+                                longitude = first.longitude,
+                                settings = bookmarkOffsetSettings
                             )
-                            val route = base.copy(mode = draftRouteMode)
-                            simulationViewModel.startSimulation(context, route, selectedSpeed)
-                            routeStage = RouteStage.RUNNING
-                            Toast.makeText(context, "路线模拟已开启！", Toast.LENGTH_SHORT).show()
+                        } else {
+                            first.latitude to first.longitude
                         }
-                    },
-                    onPauseSimulation = {
-                        simulationViewModel.pauseSimulation(context)
-                    },
-                    onResumeSimulation = {
-                        simulationViewModel.resumeSimulation(context)
-                    },
-                    onStopSimulation = {
-                        simulationViewModel.stopSimulation(context)
-                        routeStage = RouteStage.READY
-                        Toast.makeText(context, "已停止模拟", Toast.LENGTH_SHORT).show()
+                        hasUserTookOverCamera = true
+                        locationAimingCoord = selectedLat to selectedLon
+                        simulationViewModel.updateSelectedTarget(selectedLat, selectedLon)
+                        val isGcj = currentMapType != MapSourceType.OPEN_STREET_MAP
+                        val (dispLat, dispLon) = if (isGcj) {
+                            CoordinateConverter.wgs84ToGcj02(selectedLat, selectedLon)
+                        } else {
+                            selectedLat to selectedLon
+                        }
+                        mapViewRef?.let { mapView ->
+                            skipNextMapCenterSync = true
+                            updateCenterJob?.cancel()
+                            mapView.controller.animateTo(GeoPoint(dispLat, dispLon))
+                        }
                     }
-                )
-            }
+                }
+            )
+            RouteBottomPanel(
+                modifier = Modifier.mapPanelMotion(!locationActive, true, routeFraction),
+                topChromeHeight = panelTopChromeHeight,
+                onPanelHeightChanged = { height ->
+                    if (height > 0) routeHeight = height
+                },
+                stage = routeStage,
+                waypoints = drawnWaypoints,
+                simState = simState,
+                selectedSpeed = selectedSpeed,
+                searchQuery = if (!locationActive) searchQuery else "",
+                searchResults = if (!locationActive) searchResults else emptyList(),
+                isSearching = !locationActive && isSearching,
+                searchError = if (!locationActive) searchError else null,
+                onSearchQueryChange = { mapViewModel.performSearch(it) },
+                onSearchResultSelect = { item ->
+                    val isGcj = currentMapType != MapSourceType.OPEN_STREET_MAP
+                    val (dispLat, dispLon) = if (isGcj) CoordinateConverter.wgs84ToGcj02(item.latitude, item.longitude) else (item.latitude to item.longitude)
+                    hasUserTookOverCamera = true
+                    mapViewRef?.controller?.apply {
+                        setZoom(16.5)
+                        animateTo(GeoPoint(dispLat, dispLon))
+                    }
+                    routeAimingCoord = item.latitude to item.longitude
+                    mapViewModel.clearSearch()
+                },
+                onClearSearch = { mapViewModel.clearSearch() },
+                onAddWaypoint = {
+                    mapViewModel.addWaypoint(routeAimingCoord.first, routeAimingCoord.second)
+                },
+                onFinishSelecting = {
+                    if (drawnWaypoints.size >= 2) {
+                        routeStage = RouteStage.READY
+                    }
+                },
+                onRemoveWaypoint = mapViewModel::removeWaypoint,
+                onReverseWaypoints = mapViewModel::reverseWaypoints,
+                onUndoWaypoint = {
+                    mapViewModel.removeLastWaypoint()
+                },
+                onClearWaypoints = {
+                    mapViewModel.clearWaypoints { routeStage = RouteStage.SELECTING }
+                },
+                onReselect = {
+                    routeStage = RouteStage.SELECTING
+                },
+                onOpenConfig = {
+                    showRouteConfigDialog = true
+                },
+                onSaveRoute = {
+                    showSaveDialog = true
+                },
+                onStartSimulation = {
+                    ensurePermissionAndStart {
+                        val base = mapViewModel.selectedRoute.value ?: com.mockrun.app.domain.model.Route(
+                            name = "规划路线 (${drawnWaypoints.size}点)",
+                            waypoints = drawnWaypoints
+                        )
+                        val route = base.copy(mode = draftRouteMode)
+                        simulationViewModel.startSimulation(context, route, selectedSpeed)
+                        routeStage = RouteStage.RUNNING
+                        Toast.makeText(context, "路线模拟已开启！", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onPauseSimulation = {
+                    simulationViewModel.pauseSimulation(context)
+                },
+                onResumeSimulation = {
+                    simulationViewModel.resumeSimulation(context)
+                },
+                onStopSimulation = {
+                    simulationViewModel.stopSimulation(context)
+                    routeStage = RouteStage.READY
+                    Toast.makeText(context, "已停止模拟", Toast.LENGTH_SHORT).show()
+                }
+            )
         }
     }
 
@@ -1759,18 +1842,22 @@ fun MapScreen(
     if (showTrackScreen) {
         TrackRecordScreen(
             trackViewModel = trackViewModel,
+            mapViewModel = mapViewModel,
+            isPanelVisible = { showTrackScreen && pageActive.value && isTrackEntryVisible() },
             onClose = { showTrackScreen = false },
             onRouteCreated = { route ->
-                mapViewModel.selectRoute(route)
-                routeStage = RouteStage.READY
-                showTrackScreen = false
+                mapViewModel.selectRoute(route) {
+                    if (routeStage != RouteStage.RUNNING) routeStage = RouteStage.READY
+                    showTrackScreen = false
+                }
             }
         )
     }
 
     if (showSaveDialog) {
+        var saving by remember { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { showSaveDialog = false },
+            onDismissRequest = { if (!saving) showSaveDialog = false },
             title = {
                 Column {
                     GlassDialogWindowEffect(isLiquidGlass)
@@ -1787,22 +1874,31 @@ fun MapScreen(
                 OutlinedTextField(
                     value = routeNameInput,
                     onValueChange = { routeNameInput = it },
+                    enabled = !saving,
                     label = { Text("路线名称") },
                     singleLine = true,
                     shape = MaterialTheme.shapes.small
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    mapViewModel.saveCurrentRoute(routeNameInput, draftRouteMode)
-                    showSaveDialog = false
-                    routeNameInput = ""
+                TextButton(enabled = !saving, onClick = {
+                    if (saving) return@TextButton
+                    saving = true
+                    mapViewModel.saveCurrentRoute(routeNameInput, draftRouteMode) { ok ->
+                        saving = false
+                        if (ok) {
+                            showSaveDialog = false
+                            routeNameInput = ""
+                        } else {
+                            Toast.makeText(context, "路线未保存，请检查路线点和存储空间后重试", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }) {
-                    Text("保存", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Text(if (saving) "保存中…" else "保存", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showSaveDialog = false }) {
+                TextButton(enabled = !saving, onClick = { showSaveDialog = false }) {
                     Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
@@ -1824,49 +1920,51 @@ fun MapScreen(
             },
             onDismissRequest = { showBookmarkSheet = false },
             onSelect = { route ->
-                showBookmarkSheet = false
                 val target = route.waypoints.firstOrNull()
                 if (target != null) {
-                    hasUserTookOverCamera = true
-                    val (selectedLat, selectedLon) = if (isLocationTab) {
-                        BookmarkLocationOffset.resolve(
-                            latitude = target.latitude,
-                            longitude = target.longitude,
-                            settings = bookmarkOffsetSettings
-                        )
-                    } else {
-                        target.latitude to target.longitude
-                    }
-                    val isGcjMap = currentMapType != MapSourceType.OPEN_STREET_MAP
-                    val (tLat, tLon) = if (isGcjMap) {
-                        CoordinateConverter.wgs84ToGcj02(selectedLat, selectedLon)
-                    } else {
-                        selectedLat to selectedLon
-                    }
-                    mapViewRef?.let { mapView ->
-                        skipNextMapCenterSync = true
-                        updateCenterJob?.cancel()
-                        mapView.controller.apply {
-                            setZoom(16.5)
-                            animateTo(GeoPoint(tLat, tLon))
+                    fun jumpToRouteOrLocation() {
+                        showBookmarkSheet = false
+                        hasUserTookOverCamera = true
+                        val (selectedLat, selectedLon) = if (isLocationTab) {
+                            BookmarkLocationOffset.resolve(
+                                latitude = target.latitude,
+                                longitude = target.longitude,
+                                settings = bookmarkOffsetSettings
+                            )
+                        } else {
+                            target.latitude to target.longitude
+                        }
+                        val isGcjMap = currentMapType != MapSourceType.OPEN_STREET_MAP
+                        val (tLat, tLon) = if (isGcjMap) {
+                            CoordinateConverter.wgs84ToGcj02(selectedLat, selectedLon)
+                        } else {
+                            selectedLat to selectedLon
+                        }
+                        mapViewRef?.let { mapView ->
+                            skipNextMapCenterSync = true
+                            updateCenterJob?.cancel()
+                            mapView.controller.apply {
+                                setZoom(16.5)
+                                animateTo(GeoPoint(tLat, tLon))
+                            }
+                        }
+                        if (isLocationTab) {
+                            // 地点收藏只移动准星和定位目标，不改航线草稿。
+                            locationAimingCoord = selectedLat to selectedLon
+                            simulationViewModel.updateSelectedTarget(selectedLat, selectedLon)
+                            Toast.makeText(
+                                context,
+                                if (bookmarkOffsetSettings.enabled) "已跳转到收藏地点（随机偏移）" else "已跳转到收藏地点",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            routeAimingCoord = selectedLat to selectedLon
+                            if (routeStage != RouteStage.RUNNING) routeStage = RouteStage.READY
+                            Toast.makeText(context, "已载入航线「${route.name}」", Toast.LENGTH_SHORT).show()
                         }
                     }
-                    if (isLocationTab) {
-                        // 地点收藏：只把准星与目标点移到该坐标。收藏点是单点，
-                        // 不写入 _selectedRoute / _drawnWaypoints，避免污染航线状态。
-                        locationAimingCoord = selectedLat to selectedLon
-                        simulationViewModel.updateSelectedTarget(selectedLat, selectedLon)
-                        Toast.makeText(
-                            context,
-                            if (bookmarkOffsetSettings.enabled) "已跳转到收藏地点（随机偏移）" else "已跳转到收藏地点",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    } else {
-                        // 航线收藏：载入为当前路线，行为与路线库一致
-                        routeAimingCoord = selectedLat to selectedLon
-                        mapViewModel.selectRoute(route)
-                        Toast.makeText(context, "已载入航线「${route.name}」", Toast.LENGTH_SHORT).show()
-                    }
+                    if (isLocationTab) jumpToRouteOrLocation()
+                    else mapViewModel.selectRoute(route, onSelected = ::jumpToRouteOrLocation)
                 }
             },
             onDelete = { route -> mapViewModel.deleteRoute(route.id) }
@@ -1961,4 +2059,35 @@ fun MapScreen(
             onDismissRequest = { permissionIssueDialogType = null }
         )
     }
+}
+
+@Composable
+private fun Modifier.mapPanelMotion(active: Boolean, route: Boolean, progress: State<Float>): Modifier {
+    val visible by remember(route, progress) {
+        derivedStateOf { if (route) progress.value > 0f else progress.value < 1f }
+    }
+    return zIndex(if (active) 1f else 0f)
+        .then(if (active) Modifier else Modifier.clearAndSetSemantics {})
+        .layout { measurable, constraints ->
+            val child = measurable.measure(constraints)
+            val travel = 20.dp.toPx()
+            layout(child.width, child.height) {
+                if (active || visible) {
+                    child.placeWithLayer(0, 0) {
+                        val visibility = if (route) progress.value else 1f - progress.value
+                        translationX = (if (route) travel else -travel) * (1f - visibility)
+                        alpha = visibility
+                    }
+                }
+            }
+        }
+}
+
+@Composable
+private fun rememberTabVisibility(): State<Boolean> =
+    rememberUpdatedState(com.mockrun.app.ui.navigation.LocalTabActive.current)
+
+private class MapOverlayCache {
+    var key: List<Any?>? = null
+    var runner: Marker? = null
 }

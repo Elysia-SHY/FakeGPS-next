@@ -1,6 +1,6 @@
 package com.mockrun.app.feature.settings
 
-import androidx.activity.compose.BackHandler
+import com.mockrun.app.ui.navigation.TabBackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -39,7 +39,7 @@ fun SettingsScreen(
     var showAbout by rememberSaveable { mutableStateOf(false) }
     val homeScroll = rememberScrollState()
     val back = { page = SettingsPage.Home }
-    BackHandler(enabled = page != SettingsPage.Home, onBack = back)
+    TabBackHandler(enabled = page != SettingsPage.Home, onBack = back)
 
     AtlasGlassPage(sharedBackdrop = sharedGlassBackdrop) {
         Column(
@@ -88,6 +88,17 @@ private fun SettingsHome(
     openLibrary: () -> Unit,
     openAbout: () -> Unit
 ) {
+    var notice by rememberSaveable { mutableStateOf(false) }
+    if (notice) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { notice = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            com.mockrun.app.feature.disclaimer.DisclaimerGateScreen(
+                onAccepted = {}, onDecline = { notice = false }, reviewOnly = true
+            )
+        }
+    }
     val glass = LocalLiquidGlassEnabled.current
     val wallpaper by BackgroundThemeManager.hasCustomWallpaper
     val material = when {
@@ -119,6 +130,8 @@ private fun SettingsHome(
         SettingsRow(Icons.Default.PhoneAndroid, "设备与诊断", "系统版本、处理器架构与构建信息") {
             navigate(SettingsPage.Diagnostics)
         }
+        SettingsDivider()
+        SettingsRow(Icons.Default.Description, "免责声明", "查看使用限制、权限与风险") { notice = true }
         SettingsDivider()
         SettingsRow(Icons.Default.Info, "关于与致谢", "FakeGPS-next  ·  ${BuildConfig.VERSION_NAME}", openAbout)
     }

@@ -40,7 +40,7 @@ data class Route(
             val dLat = Math.toRadians(p2.latitude - p1.latitude)
             val dLon = Math.toRadians(p2.longitude - p1.longitude)
             val a = sin(dLat / 2).pow(2) + cos(lat1) * cos(lat2) * sin(dLon / 2).pow(2)
-            return R * 2 * asin(sqrt(a))
+            return R * 2 * asin(sqrt(a.coerceIn(0.0, 1.0)))
         }
     }
 }

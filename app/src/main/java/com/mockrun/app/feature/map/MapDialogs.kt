@@ -166,6 +166,7 @@ fun SearchLocationDialog(
     val isLiquidGlass = LocalLiquidGlassEnabled.current
     val searchQuery by mapViewModel.searchQuery.collectAsState()
     val searchResults by mapViewModel.searchResults.collectAsState()
+    val searchError by mapViewModel.searchError.collectAsState()
     val isSearching by mapViewModel.isSearching.collectAsState()
 
     var textInput by remember { mutableStateOf(searchQuery) }
@@ -284,24 +285,7 @@ fun SearchLocationDialog(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Search Results or Loading
-            if (isSearching) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(160.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "正在联网检索地点信息...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            } else if (searchResults.isNotEmpty()) {
+            if (!isSearching && searchError == null && searchResults.isNotEmpty()) {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -372,17 +356,13 @@ fun SearchLocationDialog(
                     }
                 }
             } else if (textInput.isNotBlank()) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(120.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        "未找到相关地点，请尝试更通用的地名或输入坐标",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
+                MapSearchState(
+                    isSearching = isSearching,
+                    query = textInput,
+                    resultCount = searchResults.size,
+                    emptyText = "未找到相关地点，请尝试更通用的地名或输入坐标",
+                    searchError = searchError
+                )
             } else {
                 Box(
                     modifier = Modifier.fillMaxWidth().height(100.dp),
@@ -701,7 +681,9 @@ fun RoadRouteDialog(
             Button(
                 onClick = {
                     if (canPlan) {
-                        mapViewModel.calculateRoadRoute { res ->
+                        mapViewModel.calculateRoadRoute(onFailure = { message ->
+                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                        }) { res ->
                             Toast.makeText(context, "规划成功：全程 ${"%.2f".format(res.distanceKm)} km，共 ${res.waypoints.size} 个道路折点", Toast.LENGTH_LONG).show()
                         }
                     } else {

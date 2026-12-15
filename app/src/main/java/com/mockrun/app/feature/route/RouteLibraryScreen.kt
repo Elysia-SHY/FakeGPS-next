@@ -1,11 +1,8 @@
 package com.mockrun.app.feature.route
 
 import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,7 +36,8 @@ import com.mockrun.app.core.designsystem.*
 import com.mockrun.app.ui.viewmodel.MapViewModel
 import com.mockrun.app.util.Diag
 import androidx.core.content.FileProvider
-import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -54,11 +52,12 @@ import java.util.*
 @Composable
 fun RouteLibraryScreen(
     mapViewModel: MapViewModel,
-    onRouteSelected: () -> Unit
+    onRouteSelected: () -> Unit,
+    isLibraryVisible: () -> Boolean = { true }
 ) {
     val context = LocalContext.current
     val isLiquidGlass = LocalLiquidGlassEnabled.current
-    val savedRoutes by mapViewModel.savedRoutes.collectAsState()
+    val savedRoutes by mapViewModel.savedTracks.collectAsState()
     val selectedRoute by mapViewModel.selectedRoute.collectAsState()
 
     // 轨迹录制（v2.4.0）：作为本页的叠加层打开，不再动导航图
@@ -87,65 +86,33 @@ fun RouteLibraryScreen(
     val backDispatcherOwner = LocalOnBackPressedDispatcherOwner.current
 
     // 空库 CTA「导入 GPX」：与 MapScreen / RouteSimulationScreen 走同一条导入链路。
-    val gpxPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        uri?.let {
-            runCatching {
-                mapViewModel.importGpx(context, it, "导入GPX路线") { count ->
-                    if (count >= 2) {
-                        Toast.makeText(context, "GPX 路线导入成功（$count 个点）", Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(
-                            context,
-                            "该 GPX 只解析出 $count 个点，至少需要 2 个点才能构成路线",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }
-            }.onFailure { e ->
-                Diag.w("RouteLibrary", "GPX 导入失败", e)
-                Toast.makeText(context, "导入失败：${e.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
+    val gpxPickerLauncher = rememberGpxPickerLauncher(mapViewModel)
+    val shareScope = rememberCoroutineScope()
+    var exporting by remember { mutableStateOf(false) }
 
-    // 导出 / 分享 GPX。
-    //
-    // 不能把 GPX 原文放进 Intent.EXTRA_TEXT：exportRouteToGpx 每点约 82 字节且无上限，
-    // 1 万点的轨迹约 820 KB，经 Binder 打包成 UTF-16 后约 1.6 MB，超过 Binder 事务上限，
-    // startActivity 会抛 TransactionTooLargeException。改为写入 cacheDir 并经 FileProvider 分享。
+    // 在 IO 线程写缓存文件。Intent 只传授权 URI，避免大轨迹超出 Binder 限制。
     fun shareRouteAsGpx(route: Route) {
-        runCatching {
-            val gpxXml = mapViewModel.exportRouteToGpx(route)
-            val safeName = route.name
-                .replace(Regex("[^\\p{L}\\p{N}._-]"), "_")
-                .take(60)
-                .ifBlank { "route" }
-            val dir = File(context.cacheDir, "gpx").apply { mkdirs() }
-            val file = File(dir, "$safeName.gpx")
-            file.writeText(gpxXml)
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file
-            )
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "application/gpx+xml"
-                putExtra(Intent.EXTRA_SUBJECT, "$safeName.gpx")
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (exporting) return
+        exporting = true
+        shareScope.launch {
+            try {
+                val file = mapViewModel.exportRouteFile(context.cacheDir, route)
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/gpx+xml"
+                    putExtra(Intent.EXTRA_SUBJECT, file.name)
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(shareIntent, "导出 GPX 路线"))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                Diag.w("RouteLibrary", "GPX 导出失败", e)
+                Toast.makeText(context, "无法导出 GPX，请检查存储空间和分享应用后重试", Toast.LENGTH_LONG).show()
+            } finally {
+                exporting = false
             }
-            context.startActivity(
-                Intent.createChooser(shareIntent, "导出 GPX 路线")
-            )
-        }.onFailure { e ->
-            Diag.w("RouteLibrary", "GPX 导出失败", e)
-            Toast.makeText(
-                context,
-                "导出失败：${e.message ?: "未知错误"}",
-                Toast.LENGTH_LONG
-            ).show()
         }
     }
 
@@ -252,7 +219,7 @@ fun RouteLibraryScreen(
                     var menuExpanded by remember { mutableStateOf(false) }
 
                     AtlasGroup(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().animateItem(),
                         containerColor = if (isCurrent) {
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
                         } else {
@@ -429,8 +396,7 @@ fun RouteLibraryScreen(
 
                                 Button(
                                     onClick = {
-                                        mapViewModel.selectRoute(route)
-                                        onRouteSelected()
+                                        mapViewModel.selectRoute(route, onSelected = onRouteSelected)
                                     },
                                     modifier = Modifier
                                         .weight(1f)
@@ -587,11 +553,14 @@ fun RouteLibraryScreen(
     if (showTrackScreen) {
         TrackRecordScreen(
             trackViewModel = trackViewModel,
+            mapViewModel = mapViewModel,
+            isPanelVisible = { showTrackScreen && isLibraryVisible() },
             onClose = { showTrackScreen = false },
             onRouteCreated = { route ->
-                mapViewModel.selectRoute(route)
-                showTrackScreen = false
-                onRouteSelected()
+                mapViewModel.selectRoute(route) {
+                    showTrackScreen = false
+                    onRouteSelected()
+                }
             }
         )
     }

@@ -1,13 +1,24 @@
 package com.mockrun.app.feature.map
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.BlendMode
+import android.graphics.BlendModeColorFilter
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.util.LruCache
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.MapTileIndex
@@ -155,68 +166,21 @@ object MapPinHelper {
         return d
     }
 
-    private val cachedWaypointPins = mutableMapOf<String, BitmapDrawable>()
-
     /**
-     * Compact route-only waypoint marker. The first/last points use the existing origin/destination
-     * colours; intermediate points use the app brand teal so the whole sequence stays legible on
-     * both light and dark map tiles.
+     * Keep a lightweight icon per marker rather than a native bitmap per number.
+     * The three circular backgrounds are shared by density; only the text varies.
      */
-    fun getWaypointPin(
-        context: Context,
-        number: Int,
-        isTerminal: Boolean
-    ): BitmapDrawable {
-        val isFirst = number == 1
-        val cacheKey = when {
-            isFirst -> "first"
-            isTerminal -> "last-$number"
-            else -> "middle-$number"
+    fun getWaypointPin(context: Context, number: Int, isTerminal: Boolean): Drawable {
+        val kind = when {
+            number == 1 -> WaypointPinKind.FIRST
+            isTerminal -> WaypointPinKind.LAST
+            else -> WaypointPinKind.MIDDLE
         }
-        cachedWaypointPins[cacheKey]?.let { return it }
-
-        val density = context.resources.displayMetrics.density
-        val size = (34 * density).toInt().coerceAtLeast(1)
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val center = size / 2f
-        val color = when {
-            isFirst -> android.graphics.Color.parseColor("#34C759")
-            isTerminal -> android.graphics.Color.parseColor("#FF9500")
-            else -> android.graphics.Color.parseColor("#0F6C6D")
-        }
-
-        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = android.graphics.Color.argb(62, 0, 0, 0)
-        }
-        canvas.drawCircle(center, center + 1.5f * density, center - 1.5f * density, shadowPaint)
-
-        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = color
-        }
-        canvas.drawCircle(center, center, center - 3f * density, fillPaint)
-
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = android.graphics.Color.WHITE
-            style = Paint.Style.STROKE
-            strokeWidth = 2f * density
-        }
-        canvas.drawCircle(center, center, center - 3.5f * density, borderPaint)
-
-        val text = number.coerceAtLeast(1).toString()
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = android.graphics.Color.WHITE
-            textSize = (if (text.length > 2) 10f else 12f) * density
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-        }
-        val metrics = textPaint.fontMetrics
-        val baseline = center - (metrics.ascent + metrics.descent) / 2f
-        canvas.drawText(text, center, baseline, textPaint)
-
-        return BitmapDrawable(context.resources, bitmap).also {
-            cachedWaypointPins[cacheKey] = it
-        }
+        return WaypointPinDrawable(
+            density = context.resources.displayMetrics.density,
+            number = number.coerceAtLeast(1),
+            kind = kind
+        )
     }
 
     private val cachedAppPins = mutableMapOf<Int, BitmapDrawable>()
@@ -396,5 +360,165 @@ object MapPinHelper {
         canvas.drawCircle(center, center, 6.5f * density, corePaint)
 
         return BitmapDrawable(context.resources, bitmap)
+    }
+}
+
+private enum class WaypointPinKind(val fill: Int) {
+    FIRST(0xFF34C759.toInt()),
+    LAST(0xFFFF9500.toInt()),
+    MIDDLE(0xFF0F6C6D.toInt())
+}
+
+private fun waypointPinSize(density: Float): Int = (34 * density).toInt().coerceAtLeast(1)
+
+private object WaypointPinAssets {
+    // Each density keeps just three small rasters, independent of waypoint count.
+    private val assets = object : LruCache<Float, WaypointPinAtlas>(3) {
+        override fun create(key: Float): WaypointPinAtlas = WaypointPinAtlas(key)
+    }
+
+    fun forDensity(density: Float): WaypointPinAtlas = checkNotNull(assets.get(density))
+}
+
+private class WaypointPinAtlas(density: Float) {
+    private val side = waypointPinSize(density)
+    private val center = side / 2f
+    private val square = Rect(0, 0, side, side)
+    private val backdropPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val normalText = NumberPainter(center, 12f * density)
+    private val smallText = NumberPainter(center, 10f * density)
+    private val backgrounds = Array(WaypointPinKind.entries.size) { ordinal ->
+        Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888).apply {
+            val canvas = Canvas(this)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(62, 0, 0, 0)
+            }
+            canvas.drawCircle(center, center + 1.5f * density, center - 1.5f * density, paint)
+            paint.color = WaypointPinKind.entries[ordinal].fill
+            canvas.drawCircle(center, center, center - 3f * density, paint)
+            paint.color = Color.WHITE
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2f * density
+            canvas.drawCircle(center, center, center - 3.5f * density, paint)
+        }
+    }
+
+    fun draw(canvas: Canvas, kind: WaypointPinKind, label: String) {
+        canvas.drawBitmap(backgrounds[kind.ordinal], null, square, backdropPaint)
+        val text = if (label.length > 2) smallText else normalText
+        canvas.drawText(label, center, text.baseline, text.paint)
+    }
+
+    private class NumberPainter(center: Float, pixelSize: Float) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = pixelSize
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val baseline = paint.fontMetrics.run { center - (ascent + descent) / 2f }
+    }
+}
+
+/** Per-marker bounds, alpha and tint. Never retains a bitmap indexed by waypoint number. */
+private class WaypointPinDrawable(
+    private val density: Float,
+    number: Int,
+    private val kind: WaypointPinKind
+) : Drawable() {
+    private val label = number.toString()
+    private val side = waypointPinSize(density)
+    private var opacity = 255
+    private var explicitColorFilter: ColorFilter? = null
+    private var tint: ColorStateList? = null
+    private var porterDuffMode: PorterDuff.Mode? = PorterDuff.Mode.SRC_IN
+    private var modernTint = false
+    private var blendMode: BlendMode? = BlendMode.SRC_IN
+    private var tintColor: Int? = null
+    private var tintFilter: ColorFilter? = null
+    private var layerPaint: Paint? = null
+
+    override fun getIntrinsicWidth(): Int = side
+
+    override fun getIntrinsicHeight(): Int = side
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun getOpacity(): Int = if (opacity == 0) PixelFormat.TRANSPARENT else PixelFormat.TRANSLUCENT
+
+    override fun getAlpha(): Int = opacity
+
+    override fun setAlpha(alpha: Int) {
+        val normalized = alpha.coerceIn(0, 255)
+        if (opacity == normalized) return
+        opacity = normalized
+        invalidateSelf()
+    }
+
+    override fun getColorFilter(): ColorFilter? = explicitColorFilter
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        if (explicitColorFilter === colorFilter) return
+        explicitColorFilter = colorFilter
+        invalidateSelf()
+    }
+
+    override fun isStateful(): Boolean = tint?.isStateful == true
+
+    override fun onStateChange(state: IntArray): Boolean = updateTint()
+
+    override fun setTintList(tint: ColorStateList?) {
+        if (this.tint == tint) return
+        this.tint = tint
+        updateTint(force = true)
+    }
+
+    override fun setTintMode(tintMode: PorterDuff.Mode?) {
+        if (!modernTint && porterDuffMode == tintMode) return
+        modernTint = false
+        porterDuffMode = tintMode
+        updateTint(force = true)
+    }
+
+    override fun setTintBlendMode(blendMode: BlendMode?) {
+        if (modernTint && this.blendMode == blendMode) return
+        modernTint = true
+        this.blendMode = blendMode
+        updateTint(force = true)
+    }
+
+    private fun updateTint(force: Boolean = false): Boolean {
+        val color = tint?.let { it.getColorForState(state, it.defaultColor) }
+        if (!force && color == tintColor) return false
+        tintColor = color
+        tintFilter = color?.let {
+            if (modernTint) blendMode?.let { mode -> BlendModeColorFilter(color, mode) }
+            else porterDuffMode?.let { mode -> PorterDuffColorFilter(color, mode) }
+        }
+        invalidateSelf()
+        return true
+    }
+
+    override fun draw(canvas: Canvas) {
+        val box = bounds
+        if (box.isEmpty || opacity == 0) return
+        val filter = explicitColorFilter ?: tintFilter
+        val restored = if (filter != null || opacity < 255) {
+            // Apply alpha/tint once to the composed icon, just like BitmapDrawable.
+            val paint = layerPaint ?: Paint().also { layerPaint = it }
+            paint.alpha = opacity
+            paint.colorFilter = filter
+            canvas.saveLayer(box.left.toFloat(), box.top.toFloat(), box.right.toFloat(), box.bottom.toFloat(), paint)
+        } else {
+            canvas.save()
+        }
+        try {
+            canvas.translate(box.left.toFloat(), box.top.toFloat())
+            if (box.width() != side || box.height() != side) {
+                canvas.scale(box.width().toFloat() / side, box.height().toFloat() / side)
+            }
+            WaypointPinAssets.forDensity(density).draw(canvas, kind, label)
+        } finally {
+            canvas.restoreToCount(restored)
+        }
     }
 }

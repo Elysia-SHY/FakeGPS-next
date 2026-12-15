@@ -1,4 +1,3 @@
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -13,27 +12,6 @@ plugins {
 
 val currentBuildTime: String = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
 
-/**
- * GitHub Actions 发布构建使用的固定签名密钥。
- *
- * 不设置该环境变量时（本地开发），release 回退到 AGP 的 debug 签名，行为与以往一致。
- * CI 上则统一用同一份密钥，保证历代发布的 APK 签名身份相同、可相互覆盖安装。
- * 路径由 workflow 从 `FAKEGPS_KEYSTORE` 注入，口令另见三个同名环境变量。
- */
-val ciKeystoreFile: File? = System.getenv("FAKEGPS_KEYSTORE")
-    ?.takeIf { it.isNotBlank() }
-    ?.let { raw ->
-        // CI 通常给绝对路径；本地按交接文档给 keystore/... 时，AGP 会相对 app/ 解析。
-        // 显式按「仓库根目录 → app 模块」查找，并返回绝对 File，避免 storeFile 再相对化。
-        val rawFile = File(raw)
-        val candidates = if (rawFile.isAbsolute) {
-            listOf(rawFile)
-        } else {
-            listOf(File(rootProject.rootDir, raw), File(project.projectDir, raw))
-        }
-        candidates.map { it.absoluteFile }.firstOrNull { it.isFile }
-    }
-
 android {
     namespace = "com.mockrun.app"
     compileSdk = 34
@@ -42,40 +20,38 @@ android {
         applicationId = "com.mockrun.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 70
-        versionName = "v2.6.0"
+        versionCode = 71
+        versionName = "v2.7.0"
         buildConfigField("String", "BUILD_TIME", "\"$currentBuildTime\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
     }
 
-    signingConfigs {
-        // 仅在 CI 注入了密钥时注册；本地构建不声明，避免干扰 debug 签名。
-        if (ciKeystoreFile != null) {
-            create("ci") {
-                storeFile = ciKeystoreFile
-                storePassword = System.getenv("FAKEGPS_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("FAKEGPS_KEY_ALIAS")
-                keyPassword = System.getenv("FAKEGPS_KEY_PASSWORD")
-            }
-        }
-    }
-
     buildTypes {
+        debug {
+            applicationIdSuffix = ".uitest"
+            versionNameSuffix = "-ui"
+        }
+        create("preview") {
+            initWith(getByName("debug"))
+            isDebuggable = false
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            matchingFallbacks += "debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = if (ciKeystoreFile != null) {
-                signingConfigs.getByName("ci")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            // Release APKs are signed outside Gradle after verification and alignment.
+            signingConfig = null
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
     }
+
+    sourceSets["preview"].res.srcDir("src/debug/res")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

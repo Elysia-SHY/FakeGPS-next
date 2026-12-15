@@ -96,6 +96,7 @@ class TrackRecordService : Service(), SensorEventListener {
     private val stepWindow = ArrayDeque<Pair<Long, Long>>()
 
     private var recording = false
+    private val saves = TrackSaveCoordinator()
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) = handleLocation(location)
@@ -115,6 +116,7 @@ class TrackRecordService : Service(), SensorEventListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        saves.onCommand(startId)
         when (intent?.action) {
             ACTION_STOP -> {
                 finishRecording(save = true)
@@ -137,12 +139,25 @@ class TrackRecordService : Service(), SensorEventListener {
         if (mockRunning) {
             Diag.w(TAG, "拒绝录制：模拟/单点/摇杆正在运行")
             TrackRecordState.onStopped()
-            stopSelf(startId)
+            stopWhenIdle()
             return START_NOT_STICKY
         }
 
-        startForegroundCompat("正在准备录制…")
-        if (!recording) beginRecording()
+        if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            Diag.w(TAG, "缺少精确定位权限，无法录制")
+            stopWhenIdle()
+            return START_NOT_STICKY
+        }
+        try {
+            startForegroundCompat("正在准备录制…")
+            beginRecording()
+        } catch (e: RuntimeException) {
+            Diag.w(TAG, "启动录制失败", e)
+            finishRecording(save = false)
+            return START_NOT_STICKY
+        }
         return START_STICKY
     }
 
@@ -167,6 +182,14 @@ class TrackRecordService : Service(), SensorEventListener {
     // ---- Recording lifecycle ----
 
     private fun beginRecording() {
+        // Only advertise recording once GPS actually accepted the subscription.
+        locationManager.requestLocationUpdates(
+            LocationManager.GPS_PROVIDER,
+            1000L,
+            0f,
+            locationListener,
+            Looper.getMainLooper()
+        )
         recording = true
         points.clear()
         distanceMeters = 0.0
@@ -180,25 +203,6 @@ class TrackRecordService : Service(), SensorEventListener {
         TrackRecordState.onStarted(startedAt)
 
         acquireWakeLock()
-
-        val hasPermission = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (!hasPermission) {
-            Diag.w(TAG, "缺少定位权限，无法录制")
-            TrackRecordState.onStopped()
-            stopSelf()
-            return
-        }
-
-        runCatching {
-            locationManager.requestLocationUpdates(
-                LocationManager.GPS_PROVIDER,
-                1000L,              // 1 Hz
-                0f,                 // 不能设距离滤波：口袋里慢走会被掐掉
-                locationListener,
-                Looper.getMainLooper()
-            )
-        }.logFailure(TAG, "requestLocationUpdates")
 
         stepSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
         if (stepSensor != null) {
@@ -278,7 +282,7 @@ class TrackRecordService : Service(), SensorEventListener {
 
     private fun finishRecording(save: Boolean) {
         if (!recording) {
-            stopSelf()
+            stopWhenIdle()
             return
         }
         recording = false
@@ -292,25 +296,32 @@ class TrackRecordService : Service(), SensorEventListener {
         val start = startedAt
 
         if (!save || snapshot.size < 2) {
-            updateNotification("录制已停止（点数不足，未保存）")
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopWhenIdle()
             return
         }
 
-        val track = buildTrack(snapshot, distance, start)
+        val end = System.currentTimeMillis()
+        val steps = sessionSteps()
+        saves.begin()
         scope.launch {
-            runCatching { trackRepository.save(track) }
-                .logFailure(TAG, "save track '${track.name}'")
+            runCatching {
+                trackRepository.save(buildTrack(snapshot, distance, start, end, steps))
+            }.logFailure(TAG, "save track")
             withContext(Dispatchers.Main) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                saves.complete()
+                stopWhenIdle()
             }
         }
     }
 
-    private fun buildTrack(snapshot: List<TrackPoint>, distance: Double, start: Long): RecordedTrack {
-        val end = System.currentTimeMillis()
+    private fun stopWhenIdle() {
+        val id = saves.stopIdIfIdle(recording) ?: return
+        if (stopSelfResult(id)) stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    private fun buildTrack(
+        snapshot: List<TrackPoint>, distance: Double, start: Long, end: Long, steps: Long
+    ): RecordedTrack {
         val duration = (end - start).coerceAtLeast(0L)
         val avgKmh = if (duration > 0) (distance / duration * 3600.0).toFloat() else 0f
         val validCadence = snapshot.map { it.cadenceSpm }.filter { it in 30..250 }
@@ -330,7 +341,7 @@ class TrackRecordService : Service(), SensorEventListener {
             durationMs = maxGap.coerceAtLeast(duration),
             avgSpeedKmh = avgKmh,
             avgCadenceSpm = avgCadence,
-            stepCount = sessionSteps(),
+            stepCount = steps,
             startedAt = start,
             endedAt = end,
             isClosed = closed,
@@ -346,7 +357,7 @@ class TrackRecordService : Service(), SensorEventListener {
     // ---- Step sensor ----
 
     override fun onSensorChanged(event: SensorEvent) {
-        if (event.sensor.type != Sensor.TYPE_STEP_COUNTER) return
+        if (!recording || event.sensor.type != Sensor.TYPE_STEP_COUNTER) return
         val total = event.values[0].toLong()
         lastStepEventNanos = event.timestamp
         if (stepBaseline < 0) {
@@ -440,4 +451,19 @@ class TrackRecordService : Service(), SensorEventListener {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
     }
+}
+
+/** Main-thread only. Repeated STOPs must not tear down the scope saving the previous
+ * track, nor may an older save stop a newer recording. */
+internal class TrackSaveCoordinator {
+    private var latestStartId: Int? = null
+    private var inFlight = 0
+
+    fun onCommand(id: Int) { latestStartId = id }
+    fun begin() { inFlight++ }
+    fun complete() {
+        check(inFlight > 0)
+        inFlight--
+    }
+    fun stopIdIfIdle(recording: Boolean): Int? = latestStartId.takeIf { !recording && inFlight == 0 }
 }

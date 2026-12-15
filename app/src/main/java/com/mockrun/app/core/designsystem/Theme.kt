@@ -156,11 +156,36 @@ private fun contentColorFor(background: Color): Color {
     val dark = Color(0xFF141416)
     val lightContrast = ColorUtils.calculateContrast(light.toArgb(), background.toArgb())
     val darkContrast = ColorUtils.calculateContrast(dark.toArgb(), background.toArgb())
-    return if (lightContrast >= darkContrast) light else dark
+    return when {
+        lightContrast >= darkContrast && lightContrast >= 4.5 -> light
+        darkContrast >= 4.5 -> dark
+        else -> Color.Black
+    }
+}
+
+// Keep the stored swatch intact and adjust its rendered tone only when needed.
+// Primary doubles as link and control text on several unfilled surfaces.
+internal fun accessibleAccent(argb: Int, fallback: Color, surfaces: List<Color>): Color {
+    val seed = argb or 0xFF000000.toInt()
+    fun passes(candidate: Int) = surfaces.all { ColorUtils.calculateContrast(candidate, it.toArgb()) >= 4.5 }
+    if (passes(seed)) return Color(seed)
+    val anchor = fallback.toArgb()
+    var least = 0f
+    var most = 1f
+    repeat(12) {
+        val middle = (least + most) / 2f
+        if (passes(ColorUtils.blendARGB(seed, anchor, middle))) most = middle
+        else least = middle
+    }
+    return Color(ColorUtils.blendARGB(seed, anchor, most))
 }
 
 private fun ColorScheme.withAccent(argb: Int, darkTheme: Boolean): ColorScheme {
-    val primary = Color(argb)
+    val primary = accessibleAccent(argb, onSurface, listOf(
+        background, surface, surfaceVariant, surfaceBright, surfaceDim,
+        surfaceContainerLowest, surfaceContainerLow, surfaceContainer,
+        surfaceContainerHigh, surfaceContainerHighest
+    ))
     val onPrimary = contentColorFor(primary)
     val containerBase = if (darkTheme) Color(0xFF232325) else Color.White
     val container = Color(

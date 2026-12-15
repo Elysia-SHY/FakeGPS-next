@@ -4,15 +4,17 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.mockrun.app.core.data.db.TrackDao
 import com.mockrun.app.core.data.db.TrackEntity
+import com.mockrun.app.core.data.db.TrackPayloadReadException
 import com.mockrun.app.core.data.db.TrackSummary
+import com.mockrun.app.core.data.db.TRACK_INCOMPLETE_MESSAGE
 import com.mockrun.app.domain.model.RecordedTrack
 import com.mockrun.app.domain.model.Route
 import com.mockrun.app.domain.model.RouteMode
 import com.mockrun.app.domain.model.TrackPoint
 import com.mockrun.app.domain.model.WayPoint
-import com.mockrun.app.util.Diag
-import com.mockrun.app.util.logFailure
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import java.lang.reflect.Type
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -25,9 +27,13 @@ class TrackRepository @Inject constructor(
     /** 列表页只读元数据（不碰 pointsJson）。 */
     val summaries: Flow<List<TrackSummary>> = trackDao.observeSummaries()
 
-    suspend fun save(track: RecordedTrack): Long = trackDao.insertTrack(track.toEntity())
+    suspend fun save(track: RecordedTrack): Long = withContext(Dispatchers.Default) {
+        trackDao.insertTrack(track.toEntity())
+    }
 
-    suspend fun getTrack(id: Long): RecordedTrack? = trackDao.getTrackById(id)?.toDomain()
+    suspend fun getTrack(id: Long): RecordedTrack? = withContext(Dispatchers.Default) {
+        trackDao.getTrackById(id)?.toDomain()
+    }
 
     suspend fun setFavorite(id: Long, favorite: Boolean) = trackDao.setFavorite(id, favorite)
 
@@ -41,18 +47,20 @@ class TrackRepository @Inject constructor(
      * - 按 [resampleMeters] 重采样并封顶 2000 点，避免插值退化成 O(n)。
      */
     fun toRoute(track: RecordedTrack, resampleMeters: Double = 8.0): Route? {
-        if (track.points.size < 2) return null
+        if (track.points.size < 2 || !resampleMeters.isFinite() || resampleMeters <= 0.0) return null
         val waypoints = resample(track.points, resampleMeters)
         if (waypoints.size < 2) return null
         val mode = if (track.isClosed) RouteMode.LOOP else RouteMode.PING_PONG
-        val closed = if (track.isClosed && waypoints.first() != waypoints.last()) {
-            waypoints + waypoints.first()
-        } else {
-            waypoints
+        val appendStart = track.isClosed && waypoints.first() != waypoints.last()
+        val budget = if (appendStart) MAX_WAYPOINTS - 1 else MAX_WAYPOINTS
+        // Downsample across the whole route rather than truncating its tail. Both the
+        // original endpoint and the optional closing edge must fit within the budget.
+        val bounded = if (waypoints.size <= budget) waypoints else List(budget) { index ->
+            waypoints[(index.toLong() * waypoints.lastIndex / (budget - 1)).toInt()]
         }
         return Route(
             name = track.name,
-            waypoints = closed.take(MAX_WAYPOINTS),
+            waypoints = if (appendStart) bounded + bounded.first() else bounded,
             mode = mode,
             sourceTrackId = track.id.takeIf { it > 0L }
         )
@@ -60,20 +68,19 @@ class TrackRepository @Inject constructor(
 
     private fun resample(points: List<TrackPoint>, stepMeters: Double): List<WayPoint> {
         val out = ArrayList<WayPoint>(minOf(points.size, MAX_WAYPOINTS))
-        var lastKept: WayPoint? = null
+        var previous: WayPoint? = null
         var acc = 0.0
         for (p in points) {
             val wp = WayPoint(p.lat, p.lon, p.alt)
-            val prev = lastKept
+            val prev = previous
+            previous = wp
             if (prev == null) {
                 out += wp
-                lastKept = wp
                 continue
             }
             acc += Route.haversineDistance(prev, wp)
             if (acc >= stepMeters) {
                 out += wp
-                lastKept = wp
                 acc = 0.0
             }
         }
@@ -84,11 +91,16 @@ class TrackRepository @Inject constructor(
     }
 
     private fun TrackEntity.toDomain(): RecordedTrack {
-        val pts: List<TrackPoint> = runCatching {
-            val parsed: List<TrackPoint>? = gson.fromJson(pointsJson, TRACK_POINT_LIST_TYPE)
-            parsed ?: emptyList()
-        }.logFailure(TAG, "parse points for track '$name'", Diag.Level.DEBUG)
-            .getOrDefault(emptyList())
+        val pts: List<TrackPoint> = try {
+            val parsed: List<TrackPoint?>? = gson.fromJson(pointsJson, TRACK_POINT_LIST_TYPE)
+            requireNotNull(parsed).requireNoNulls().also { points ->
+                require(points.all { it.lat in -90.0..90.0 && it.lon in -180.0..180.0 && it.alt.isFinite() })
+            }
+        } catch (e: IllegalArgumentException) {
+            throw TrackPayloadReadException(TRACK_INCOMPLETE_MESSAGE, e)
+        } catch (e: com.google.gson.JsonParseException) {
+            throw TrackPayloadReadException(TRACK_INCOMPLETE_MESSAGE, e)
+        }
         return RecordedTrack(
             id = id,
             name = name,
@@ -124,7 +136,6 @@ class TrackRepository @Inject constructor(
     )
 
     private companion object {
-        private const val TAG = "TrackRepository"
         private const val MAX_WAYPOINTS = 2000
 
         /** 与 RouteRepository 同理：不用匿名 TypeToken，避免 R8 丢泛型签名。 */

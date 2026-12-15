@@ -85,7 +85,7 @@
         <!-- Cross-Process Hook Config ContentProvider -->
         <provider
             android:name=".hook.HookConfigProvider"
-            android:authorities="com.mockrun.app.hook.provider"
+            android:authorities="${applicationId}.hook.provider"
             android:exported="true" />
 
         <activity

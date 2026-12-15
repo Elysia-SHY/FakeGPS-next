@@ -1,6 +1,6 @@
 package com.mockrun.app.feature.mock
 
-import androidx.activity.compose.BackHandler
+import com.mockrun.app.ui.navigation.TabBackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -54,7 +54,7 @@ internal fun FeatureDashboard(
     var page by rememberSaveable { mutableStateOf(FeaturePage.Home) }
     val homeScroll = rememberScrollState()
     val back = { page = FeaturePage.Home }
-    BackHandler(enabled = page != FeaturePage.Home, onBack = back)
+    TabBackHandler(enabled = page != FeaturePage.Home, onBack = back)
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         AtlasGlassPage(sharedBackdrop = sharedBackdrop) {
             Column(

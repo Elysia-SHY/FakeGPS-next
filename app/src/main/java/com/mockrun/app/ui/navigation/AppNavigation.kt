@@ -10,12 +10,14 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -29,7 +31,9 @@ import com.mockrun.app.feature.mock.LocationMockScreen
 import com.mockrun.app.feature.map.MapScreen
 import com.mockrun.app.feature.map.MapTab
 import com.mockrun.app.feature.route.RouteLibraryScreen
-import com.mockrun.app.core.designsystem.AppAppearancePreferences
+import com.mockrun.app.feature.route.DraftReplacementDialog
+import com.mockrun.app.feature.route.GpxSegmentChoice
+import com.mockrun.app.feature.route.GpxSegmentPicker
 import com.mockrun.app.core.designsystem.useLiquidGlass
 import com.mockrun.app.core.designsystem.ScreenInsets
 import com.mockrun.app.core.designsystem.AppBackground
@@ -66,12 +70,10 @@ fun AppNavigation(
     val isTablet = configuration.screenWidthDp >= 600
 
     val liquidGlassEnabled = useLiquidGlass()
-    val chromeBackdrop = if (liquidGlassEnabled) {
-        rememberLayerBackdrop(captureHeightFraction = 0.20f)
-    } else {
-        null
-    }
-    val atlasBackdrop = if (liquidGlassEnabled && AppAppearancePreferences.detailedGlass.value) rememberLayerBackdrop() else null
+    // Sample the map or wallpaper directly. Capturing the entire decorated page
+    // here would replay both transitioning panes (including their blur passes).
+    val mapBackdrop = if (liquidGlassEnabled) rememberLayerBackdrop() else null
+    val atlasBackdrop = if (liquidGlassEnabled) rememberLayerBackdrop() else null
 
     val bottomBarPadding = ScreenInsets.bottomInset(extra = 6.dp)
 
@@ -85,8 +87,37 @@ fun AppNavigation(
     }
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
-    val saveableStateHolder = rememberSaveableStateHolder()
+    var lastMapIndex by rememberSaveable { mutableIntStateOf(0) }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    var dockFocused by remember { mutableStateOf(false) }
     var showLibrarySubScreen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(selectedTabIndex, showLibrarySubScreen) {
+        // Leave hardware focus on the tab strip when a key selects a new tab.
+        if (showLibrarySubScreen || !dockFocused) focus.clearFocus(force = true)
+        if (showLibrarySubScreen) dockFocused = false
+    }
+    val importPreview by mapViewModel.gpxImportPreview.collectAsState()
+    val replacement by mapViewModel.pendingDraftReplacement.collectAsState()
+    val canRestoreDraft by mapViewModel.canRestoreDraft.collectAsState()
+    val draftSnackbar = remember { SnackbarHostState() }
+    fun restoreDraft() {
+        mapViewModel.restorePreviousDraft {
+            showLibrarySubScreen = false
+            lastMapIndex = 1
+            selectedTabIndex = 1
+        }
+    }
+    LaunchedEffect(canRestoreDraft, replacement, importPreview) {
+        if (canRestoreDraft && replacement == null && importPreview == null) {
+            val selected = draftSnackbar.showSnackbar(
+                message = "原路线草稿可恢复一次",
+                actionLabel = "恢复草稿",
+                withDismissAction = true,
+                duration = SnackbarDuration.Long
+            )
+            if (selected == SnackbarResult.ActionPerformed) restoreDraft()
+        }
+    }
 
     val updateStatus by VersionSyncManager.status
     val showUpdatePrompt by VersionSyncManager.showUpdatePrompt
@@ -101,106 +132,47 @@ fun AppNavigation(
         if (showLibrarySubScreen) {
             showLibrarySubScreen = false
         } else {
+            lastMapIndex = 0
             selectedTabIndex = 0
         }
     }
 
     CompositionLocalProvider(
         LocalLiquidGlassEnabled provides liquidGlassEnabled,
-        LocalGlassBackdrop provides chromeBackdrop
+        LocalGlassBackdrop provides mapBackdrop
     ) {
     Box(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (chromeBackdrop != null) {
-                        // The dock exports only the bottom strip. Reuse the same
-                        // page display list for the visible and cropped passes.
-                        Modifier.layerBackdrop(chromeBackdrop).graphicsLayer()
-                    } else {
-                        Modifier
-                    }
-                )
-        ) {
-            val sharedAtlasBackdrop = atlasBackdrop
-            if (sharedAtlasBackdrop != null) {
-                AnimatedVisibility(
-                    visible = selectedTabIndex >= 2,
-                    enter = fadeIn(tween(240, easing = FastOutSlowInEasing)),
-                    exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
-                    label = "sharedAtlasBackground"
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .layerBackdrop(sharedAtlasBackdrop)
-                    ) {
-                        AppBackground()
-                    }
-                }
+        Box(Modifier.fillMaxSize()) {
+            // Share a single decoded wallpaper across Features and Settings.
+            if (atlasBackdrop != null) {
+                Box(Modifier.fillMaxSize().layerBackdrop(atlasBackdrop)) { AppBackground() }
             }
-
-            // The four tabs crossfade in place. The MapScreen is shared by
-            // Location and Route so a tab switch never creates a second map
-            // instance or a full-screen backdrop capture.
-            AnimatedContent(
-                targetState = selectedTabIndex,
-                contentKey = { tab ->
-                    if (tab <= 1) "map" else "tab$tab"
-                },
-                transitionSpec = {
-                    (
-                        fadeIn(tween(240, easing = FastOutSlowInEasing)) +
-                            scaleIn(
-                                initialScale = 0.985f,
-                                animationSpec = tween(240, easing = FastOutSlowInEasing)
-                            )
-                        ).togetherWith(
-                        fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                            scaleOut(
-                                targetScale = 1.01f,
-                                animationSpec = tween(180, easing = FastOutSlowInEasing)
-                            )
-                    )
-                },
-                contentAlignment = Alignment.TopStart,
-                label = "mainTabTransition",
-                modifier = Modifier.fillMaxSize()
-            ) { tabIndex ->
-                val stateKey = if (tabIndex <= 1) "map" else "tab$tabIndex"
-                saveableStateHolder.SaveableStateProvider(stateKey) {
-                    when (tabIndex) {
-                        0, 1 -> {
-                            val mapTab = if (tabIndex == 0) MapTab.LOCATION else MapTab.ROUTE
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                MapScreen(
-                                    mapViewModel = mapViewModel,
-                                    simulationViewModel = simulationViewModel,
-                                    initialTab = mapTab,
-                                    isTablet = isTablet,
-                                    bottomBarPadding = bottomBarPadding,
-                                    onNavigateToLibrary = { showLibrarySubScreen = true }
-                                )
-                            }
-                        }
-
-                        2 -> {
-                            LocationMockScreen(
-                                simulationViewModel = simulationViewModel,
-                                onNavigateToMap = { selectedTabIndex = 0 },
-                                sharedGlassBackdrop = atlasBackdrop
-                            )
-                        }
-
-                        else -> {
-                            SettingsScreen(
-                                onNavigateToLibrary = { showLibrarySubScreen = true },
-                                sharedGlassBackdrop = atlasBackdrop
-                            )
-                        }
-                    }
-                }
+            val destination = if (selectedTabIndex < 2) 0 else selectedTabIndex
+            TabPane(0, destination) {
+                MapScreen(
+                    mapViewModel = mapViewModel,
+                    simulationViewModel = simulationViewModel,
+                    sharedMapBackdrop = mapBackdrop,
+                    initialTab = if (lastMapIndex == 0) MapTab.LOCATION else MapTab.ROUTE,
+                    isTablet = isTablet,
+                    bottomBarPadding = bottomBarPadding,
+                    onNavigateToLibrary = { showLibrarySubScreen = true },
+                    isTrackEntryVisible = { selectedTabIndex == 1 && !showLibrarySubScreen },
+                    onRestoreDraft = if (canRestoreDraft) ::restoreDraft else null
+                )
+            }
+            TabPane(2, destination) {
+                LocationMockScreen(
+                    simulationViewModel = simulationViewModel,
+                    onNavigateToMap = { lastMapIndex = 0; selectedTabIndex = 0 },
+                    sharedGlassBackdrop = atlasBackdrop
+                )
+            }
+            TabPane(3, destination) {
+                SettingsScreen(
+                    onNavigateToLibrary = { showLibrarySubScreen = true },
+                    sharedGlassBackdrop = atlasBackdrop
+                )
             }
         }
 
@@ -214,8 +186,10 @@ fun AppNavigation(
                     mapViewModel = mapViewModel,
                     onRouteSelected = {
                         showLibrarySubScreen = false
+                        lastMapIndex = 1
                         selectedTabIndex = 1
-                    }
+                    },
+                    isLibraryVisible = { showLibrarySubScreen }
                 )
             }
 
@@ -225,10 +199,42 @@ fun AppNavigation(
                 AndroidFloatingBottomBar(
                     modifier = Modifier.align(Alignment.BottomCenter),
                     tabs = navigationTabs,
+                    backdrop = if (selectedTabIndex < 2) mapBackdrop else atlasBackdrop,
                     currentPosition = selectedTabIndex.toFloat(),
+                    onDockFocusChanged = { dockFocused = it },
                     onTabSelected = { targetIndex ->
+                        if (targetIndex <= 1) lastMapIndex = targetIndex
                         selectedTabIndex = targetIndex
                     }
+                )
+            }
+
+            if (canRestoreDraft && replacement == null && importPreview == null) {
+                SnackbarHost(
+                    hostState = draftSnackbar,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .padding(bottom = ScreenInsets.bottomInset(includeBottomBar = !showLibrarySubScreen))
+                )
+            }
+
+            val pending = replacement
+            val imported = importPreview
+            if (pending != null) {
+                DraftReplacementDialog(
+                    operation = pending.label,
+                    isRestore = pending.isRestore,
+                    onConfirm = { mapViewModel.confirmDraftReplacement(pending.requestId) },
+                    onCancel = { mapViewModel.cancelDraftReplacement(pending.requestId) }
+                )
+            } else if (imported != null) {
+                GpxSegmentPicker(
+                    requestId = imported.requestId,
+                    segments = remember(imported) {
+                        imported.segments.map { GpxSegmentChoice(it.index, it.name, it.pointCount) }
+                    },
+                    standaloneWaypointCount = imported.standaloneWaypointCount,
+                    onSelect = { mapViewModel.acceptGpxSegment(it, imported.requestId) },
+                    onCancel = { mapViewModel.cancelGpxImport(imported.requestId) }
                 )
             }
 

@@ -1,11 +1,11 @@
 ﻿package com.mockrun.app.core.location
 
 import com.mockrun.app.domain.model.WayPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -26,6 +26,7 @@ object RoadRoutingHelper {
 
     private const val CONNECT_TIMEOUT_MS = 8000
     private const val READ_TIMEOUT_MS = 8000
+    private const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
     private const val USER_AGENT = "MockRunApp/1.8"
 
     suspend fun calculateRoute(
@@ -55,13 +56,17 @@ object RoadRoutingHelper {
                 return@withContext null
             }
 
-            val responseText = connection.inputStream.bufferedReader().use(BufferedReader::readText)
+            val responseText = connection.inputStream.use { it.readMapResponse(MAX_RESPONSE_BYTES) }
             val json = JSONObject(responseText)
             if (json.optString("code") != "Ok") {
                 return@withContext null
             }
 
             parseRoute(json, mode)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (tooLarge: MapResponseTooLarge) {
+            throw tooLarge
         } catch (_: Exception) {
             null
         } finally {

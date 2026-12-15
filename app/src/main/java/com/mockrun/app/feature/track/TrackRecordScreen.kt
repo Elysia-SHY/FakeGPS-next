@@ -1,6 +1,13 @@
 package com.mockrun.app.feature.track
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,9 +23,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mockrun.app.core.data.db.TrackSummary
 import com.mockrun.app.core.designsystem.*
 import com.mockrun.app.domain.model.Route
+import com.mockrun.app.ui.viewmodel.MapViewModel
 import com.mockrun.app.ui.viewmodel.TrackViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -33,15 +44,63 @@ import java.util.Locale
 @Composable
 fun TrackRecordScreen(
     trackViewModel: TrackViewModel,
+    mapViewModel: MapViewModel,
+    isPanelVisible: () -> Boolean,
     onClose: () -> Unit,
     onRouteCreated: (Route) -> Unit
 ) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val latestIsPanelVisible by rememberUpdatedState(isPanelVisible)
+    val latestOnRouteCreated by rememberUpdatedState(onRouteCreated)
+    var mounted by remember { mutableStateOf(false) }
+    val isConvertingTrack by trackViewModel.isConvertingTrack.collectAsState()
+    DisposableEffect(lifecycle) {
+        mounted = true
+        onDispose { mounted = false }
+    }
     val tracks by trackViewModel.tracks.collectAsState()
     val isRecording by trackViewModel.isRecording.collectAsState()
     val distance by trackViewModel.distanceMeters.collectAsState()
     val pointCount by trackViewModel.pointCount.collectAsState()
     val startedAt by trackViewModel.startedAt.collectAsState()
+    var showLocationHelp by remember { mutableStateOf(false) }
+    fun startRecording() {
+        trackViewModel.start(context) { message ->
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { granted ->
+        if (granted[Manifest.permission.ACCESS_FINE_LOCATION] == true) {
+            if (!isRecording) startRecording()
+        } else {
+            showLocationHelp = true
+        }
+    }
+    if (showLocationHelp) {
+        AlertDialog(
+            onDismissRequest = { showLocationHelp = false },
+            title = { Text("录制轨迹需要精确位置") },
+            text = { Text("仅允许大致位置无法记录准确的路线。请在应用设置的「权限 → 位置信息」中开启精确位置，再回来点「开始录制」。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showLocationHelp = false
+                    val settings = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                    try {
+                        context.startActivity(settings)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        Toast.makeText(context, "请从系统设置打开本应用的权限管理", Toast.LENGTH_LONG).show()
+                    }
+                }) { Text("去设置") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLocationHelp = false }) { Text("取消") }
+            }
+        )
+    }
 
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(isRecording) {
@@ -94,11 +153,11 @@ fun TrackRecordScreen(
                 item {
                     AtlasGroup(
                         modifier = Modifier.fillMaxWidth(),
-                        containerColor = if (isRecording) {
+                        containerColor = androidx.compose.animation.animateColorAsState(if (isRecording) {
                             MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.20f)
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerLow
-                        }
+                        }, label = "recordingSurface").value
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(
@@ -156,10 +215,15 @@ fun TrackRecordScreen(
                                 onClick = {
                                     if (isRecording) {
                                         trackViewModel.stop(context)
+                                    } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+                                        == PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        startRecording()
                                     } else {
-                                        trackViewModel.start(context) { msg ->
-                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                        }
+                                        permissionLauncher.launch(arrayOf(
+                                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                                            Manifest.permission.ACCESS_FINE_LOCATION
+                                        ))
                                     }
                                 },
                                 modifier = Modifier
@@ -212,7 +276,7 @@ fun TrackRecordScreen(
 
                 items(tracks, key = { it.id }) { track ->
                     AtlasGroup(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().animateItem(),
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
                         Box(
@@ -264,13 +328,24 @@ fun TrackRecordScreen(
                             )
                             Spacer(Modifier.height(10.dp))
                             Button(
+                                enabled = !isConvertingTrack,
                                 onClick = {
-                                    trackViewModel.convertToRoute(track) { route ->
-                                        if (route != null) {
-                                            Toast.makeText(context, "已生成路线「${route.name}」", Toast.LENGTH_SHORT).show()
-                                            onRouteCreated(route)
+                                    if (!latestIsPanelVisible()) return@Button
+                                    val draftToken = mapViewModel.captureDraftToken()
+                                    trackViewModel.convertToRoute(track, onFailure = { message ->
+                                        if (mounted && latestIsPanelVisible() &&
+                                            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                                        ) Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+                                    }) { route ->
+                                        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@convertToRoute
+                                        val panelActive = mounted && latestIsPanelVisible()
+                                        if (route == null) return@convertToRoute
+                                        if (panelActive && mapViewModel.isDraftCurrent(draftToken)) {
+                                            Toast.makeText(appContext, "已生成路线「${route.name}」", Toast.LENGTH_SHORT).show()
+                                            latestOnRouteCreated(route)
                                         } else {
-                                            Toast.makeText(context, "轨迹点数不足，无法生成路线", Toast.LENGTH_SHORT).show()
+                                            // Conversion is already saved. Don't replace a draft edited after the tap.
+                                            Toast.makeText(appContext, "已生成路线，可在路线库查看", Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 },
@@ -281,7 +356,10 @@ fun TrackRecordScreen(
                             ) {
                                 Icon(Icons.Default.Route, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("转成路线", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    if (isConvertingTrack) "转换中…" else "转成路线",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
                             }
                             Spacer(Modifier.height(8.dp))
                             Row(

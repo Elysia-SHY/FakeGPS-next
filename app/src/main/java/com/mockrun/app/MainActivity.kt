@@ -63,9 +63,6 @@ class MainActivity : ComponentActivity() {
                         onAccepted = {
                             DisclaimerPrefs.markAccepted(this@MainActivity)
                             accepted = true
-                            // 接受之后再申请权限：先让用户明白为什么要这些权限，
-                            // 而不是一启动就弹系统授权框。
-                            checkAndRequestPermissions()
                         },
                         onDecline = {
                             // 不同意则退出，不留后台进程

@@ -1,6 +1,7 @@
 package com.mockrun.app.core.designsystem
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.Image
@@ -19,10 +20,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import com.mockrun.app.util.Diag
 import com.mockrun.app.util.logFailure
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Manages custom wallpaper persistence and the default solid-color background.
@@ -47,12 +53,14 @@ object BackgroundThemeManager {
         width: Int, height: Int,
         reqWidth: Int, reqHeight: Int
     ): Int {
-        if (width <= 0 || height <= 0) return 1
+        if (width <= 0 || height <= 0 || reqWidth <= 0 || reqHeight <= 0) return 1
         var sampleSize = 1
-        while ((height / sampleSize) > reqHeight || (width / sampleSize) > reqWidth) {
+        while (sampleSize < (1 shl 30) &&
+            (height > reqHeight.toLong() * sampleSize || width > reqWidth.toLong() * sampleSize)
+        ) {
             sampleSize *= 2
         }
-        return sampleSize.coerceAtLeast(1)
+        return sampleSize
     }
 
     val hasCustomWallpaper = mutableStateOf(false)
@@ -69,59 +77,108 @@ object BackgroundThemeManager {
     }
 
     /**
-     * 保存自定义壁纸。
-     *
-     * 必须从后台线程调用 —— 复制一张 3-25 MB 的照片到 filesDir 是纯 I/O，
-     * 放在主线程会直接卡住 UI（调用方 AboutScreen 的
-     * `rememberLauncherForActivityResult` 回调就跑在主线程上）。
-     * 这里内部切到 IO 调度器，调用方无需自行包裹。
+     * 先在私有目录内完成复制、刷盘与解码，最后才替换当前壁纸。
+     * 读图不占用提交锁；新选择和“恢复默认”都能使较早的导入失效。
      */
+    private val wallpaperLock = Any()
+    private var requestId = 0L
+
     suspend fun setCustomWallpaper(context: Context, uri: Uri): Boolean =
-        withContext(Dispatchers.IO) {
+        importWallpaper(context) { context.contentResolver.openInputStream(uri) }
+
+    internal suspend fun importWallpaper(context: Context, openSource: () -> InputStream?): Boolean {
+        val request = synchronized(wallpaperLock) { ++requestId }
+        return withContext(Dispatchers.IO) {
+            var pending: File? = null
             try {
-                val wallpaperFile = File(context.filesDir, WALLPAPER_FILE_NAME)
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(wallpaperFile).use { output ->
-                        input.copyTo(output)
+                val file = getWallpaperFile(context)
+                openSource()?.use { input ->
+                    val staged = File.createTempFile("wallpaper-", ".pending", context.filesDir)
+                    pending = staged
+                    FileOutputStream(staged).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (count == 0) return@withContext false
+                            output.write(buffer, 0, count)
+                        }
+                        output.fd.sync()
                     }
-                }
-                if (wallpaperFile.exists() && wallpaperFile.length() > 0L) {
-                    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        .edit()
-                        .putBoolean(KEY_HAS_CUSTOM_WALLPAPER, true)
-                        .apply()
-                    customWallpaperTimestamp.longValue = System.currentTimeMillis()
+                } ?: return@withContext false
+                val staged = pending ?: return@withContext false
+                if (staged.length() == 0L) return@withContext false
+
+                // 与渲染共用解码器；先验证缩略图，避免载入整张原图。
+                ensureActive()
+                val preview = decodeWallpaper(staged, 256, 256) ?: return@withContext false
+                preview.recycle()
+
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                synchronized(wallpaperLock) {
+                    ensureActive()
+                    if (request != requestId) return@synchronized false
+                    Files.move(
+                        staged.toPath(), file.toPath(),
+                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
+                    )
+                    prefs.edit().putBoolean(KEY_HAS_CUSTOM_WALLPAPER, true).apply()
+                    bumpTimestamp()
                     hasCustomWallpaper.value = true
                     true
-                } else {
-                    false
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Diag.w(TAG, "保存自定义壁纸失败", e)
                 false
+            } finally {
+                pending?.delete()
             }
         }
+    }
+
+    private fun bumpTimestamp() {
+        customWallpaperTimestamp.longValue =
+            maxOf(System.currentTimeMillis(), customWallpaperTimestamp.longValue + 1)
+    }
 
     fun clearCustomWallpaper(context: Context) {
-        try {
-            val wallpaperFile = File(context.filesDir, WALLPAPER_FILE_NAME)
-            if (wallpaperFile.exists()) {
-                wallpaperFile.delete()
+        synchronized(wallpaperLock) {
+            ++requestId
+            try {
+                val wallpaperFile = getWallpaperFile(context)
+                if (wallpaperFile.exists() && !wallpaperFile.delete()) {
+                    Diag.w(TAG, "删除自定义壁纸文件失败")
+                }
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_HAS_CUSTOM_WALLPAPER, false)
+                    .apply()
+                bumpTimestamp()
+                hasCustomWallpaper.value = false
+            } catch (e: Exception) {
+                Diag.w(TAG, "恢复默认背景失败", e)
             }
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean(KEY_HAS_CUSTOM_WALLPAPER, false)
-                .apply()
-            customWallpaperTimestamp.longValue = System.currentTimeMillis()
-            hasCustomWallpaper.value = false
-        } catch (e: Exception) {
-            e.printStackTrace()
         }
     }
 
     fun getWallpaperFile(context: Context): File {
         return File(context.filesDir, WALLPAPER_FILE_NAME)
     }
+}
+
+private fun decodeWallpaper(file: File, maxWidth: Int, maxHeight: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = BackgroundThemeManager.calculateInSampleSize(
+            bounds.outWidth, bounds.outHeight, maxWidth, maxHeight
+        )
+    }
+    return BitmapFactory.decodeFile(file.absolutePath, opts)
 }
 
 /**
@@ -148,15 +205,7 @@ fun AppBackground(modifier: Modifier = Modifier) {
                 val file = BackgroundThemeManager.getWallpaperFile(context)
                 if (!file.exists() || file.length() <= 0L) return@withContext null
                 runCatching {
-                    // 先只读边界，算出 2 的幂次下采样率，避免把整张原图读进内存
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeFile(file.absolutePath, bounds)
-                    val opts = BitmapFactory.Options().apply {
-                        inSampleSize = BackgroundThemeManager.calculateInSampleSize(
-                            bounds.outWidth, bounds.outHeight, 1080, 2400
-                        )
-                    }
-                    BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
+                    decodeWallpaper(file, 1080, 2400)?.asImageBitmap()
                 }.logFailure("BackgroundTheme", "解码自定义壁纸").getOrNull()
             }
         } else {

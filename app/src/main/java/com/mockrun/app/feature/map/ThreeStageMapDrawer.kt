@@ -21,10 +21,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -36,6 +38,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -48,10 +51,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
@@ -131,7 +137,8 @@ internal fun calculateThreeStageDrawerAnchors(
     contentHeights: DrawerContentHeights,
     minMapVisibilityFraction: Float = 0f
 ): ThreeStageDrawerAnchors {
-    val safeViewport = viewportHeight.coerceAtLeast(1.dp)
+    // During split-screen resize a transient 0–1dp viewport must not create an empty coerceIn range.
+    val safeViewport = viewportHeight.coerceAtLeast(2.dp)
     val safeTopChrome = topChromeHeight.coerceIn(0.dp, safeViewport - 1.dp)
     val safeBottom = bottomReservation.coerceIn(1.dp, safeViewport - 1.dp)
 
@@ -145,7 +152,13 @@ internal fun calculateThreeStageDrawerAnchors(
     val naturalExpanded = DrawerHandleHeight + contentHeights.expanded
 
     val expandedSurface = minOf(naturalExpanded, maxSurface).coerceAtLeast(1.dp)
-    val availableGap = (expandedSurface / 3f).coerceAtLeast(1.dp)
+    if (expandedSurface < 3.dp) {
+        // No room for two 1dp gaps. Collapse the anchors until the window has size again.
+        val limit = safeBottom + expandedSurface
+        return ThreeStageDrawerAnchors(limit, limit, limit, safeBottom)
+    }
+    // In short landscape windows spend space on the grip and scrollable content before anchor gaps.
+    val availableGap = ((expandedSurface - DrawerHandleHeight) / 3f).coerceAtLeast(1.dp)
     val gap = minOf(DrawerMinimumAnchorGap, availableGap)
 
     val collapsedSurface = naturalCollapsed
@@ -198,12 +211,13 @@ internal fun resolveDrawerStageAfterDrag(
     val delta = releasedHeight - startHeight
     if (abs(delta) < 0.5f) return currentStage
 
-    val ordered = listOf(
-        MapDrawerStage.COLLAPSED,
-        MapDrawerStage.HALF_EXPANDED,
-        MapDrawerStage.EXPANDED
-    )
-    val currentIndex = ordered.indexOf(currentStage)
+    val ordered = MapDrawerStage.entries
+    // The requested stage can already be EXPANDED while an interrupted spring is
+    // still below HALF. Anchor this new gesture to what the user actually grabbed.
+    val nearestStage = ordered.minBy { abs(anchors.heightFor(it).value - startHeight) }
+    val reference = if (abs(anchors.heightFor(currentStage).value - startHeight) <=
+        abs(anchors.heightFor(nearestStage).value - startHeight)) currentStage else nearestStage
+    val currentIndex = reference.ordinal
     val movingUp = delta > 0f
     val adjacentIndex = (currentIndex + if (movingUp) 1 else -1).coerceIn(ordered.indices)
     val adjacentStage = ordered[adjacentIndex]
@@ -218,7 +232,7 @@ internal fun resolveDrawerStageAfterDrag(
         velocityY >= velocityThreshold
     }
 
-    return if (crossedThreshold || matchingFlick) adjacentStage else currentStage
+    return if (crossedThreshold || matchingFlick) adjacentStage else reference
 }
 
 /**
@@ -307,7 +321,7 @@ fun ThreeStageMapDrawer(
         val drawerHeight = remember { Animatable(0f) }
         var hasInitialAnchor by remember { mutableStateOf(false) }
         var isDragging by remember { mutableStateOf(false) }
-        var isAnimatingRelease by remember { mutableStateOf(false) }
+        var releaseId by remember { androidx.compose.runtime.mutableIntStateOf(0) }
         var dragHeight by remember { mutableStateOf<Float?>(null) }
         var handleCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
         // Height changes every frame. Recompose the panel only at stage boundaries.
@@ -330,9 +344,16 @@ fun ThreeStageMapDrawer(
             scrollState.scrollTo(0)
         }
 
-        LaunchedEffect(stage, anchors, measuredHeights) {
+        // One writer for both programmatic changes and release springs. An interrupted
+        // gesture owns dragHeight until it ends, even across press/release in one frame.
+        LaunchedEffect(stage, anchors, isDragging, releaseId) {
             val targetAnchors = anchors ?: return@LaunchedEffect
-            if (isDragging || isAnimatingRelease) return@LaunchedEffect
+            if (isDragging) return@LaunchedEffect
+            dragHeight?.let { released ->
+                drawerHeight.snapTo(released)
+                if (isDragging) return@LaunchedEffect
+                dragHeight = null
+            }
             val target = targetAnchors.heightFor(stage).value
             if (!hasInitialAnchor) {
                 drawerHeight.snapTo(target)
@@ -347,45 +368,62 @@ fun ThreeStageMapDrawer(
             }
         }
 
-        fun cycleStage() {
-            val next = when (stage) {
-                MapDrawerStage.COLLAPSED -> MapDrawerStage.HALF_EXPANDED
-                MapDrawerStage.HALF_EXPANDED -> MapDrawerStage.EXPANDED
-                MapDrawerStage.EXPANDED -> MapDrawerStage.HALF_EXPANDED
-            }
+        fun changeStage(next: MapDrawerStage) {
+            if (next == stage) return
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             latestOnStageChange(next)
         }
 
-        fun settleDrawer(
-            targetStage: MapDrawerStage,
-            releasedHeight: Float,
-            currentAnchors: ThreeStageDrawerAnchors
-        ) {
-            val targetHeight = currentAnchors.heightFor(targetStage).value
+        fun cycleStage() {
+            changeStage(when (stage) {
+                MapDrawerStage.COLLAPSED -> MapDrawerStage.HALF_EXPANDED
+                MapDrawerStage.HALF_EXPANDED -> MapDrawerStage.EXPANDED
+                MapDrawerStage.EXPANDED -> MapDrawerStage.HALF_EXPANDED
+            })
+        }
+
+        fun releaseDrag() {
             isDragging = false
-            isAnimatingRelease = true
-            if (targetStage != stage) {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                latestOnStageChange(targetStage)
-            }
-            animationScope.launch {
-                drawerHeight.snapTo(releasedHeight)
-                dragHeight = null
-                if (animationsEnabled) {
-                    drawerHeight.animateTo(
-                        targetValue = targetHeight,
-                        animationSpec = DrawerSnapSpringSpec
-                    )
-                } else {
-                    drawerHeight.snapTo(targetHeight)
-                }
-                isAnimatingRelease = false
-            }
+            releaseId++
         }
 
         var nestedGestureStartHeight by remember { mutableStateOf<Float?>(null) }
         var nestedSettleJob by remember { mutableStateOf<Job?>(null) }
+        var nestedTouchDown by remember { mutableStateOf(false) }
+        fun finishNested(velocityY: Float) {
+            val currentAnchors = anchors ?: return
+            val startHeight = nestedGestureStartHeight ?: return
+            val releasedHeight = dragHeight ?: return
+            nestedGestureStartHeight = null
+            releaseDrag()
+            changeStage(resolveDrawerStageAfterDrag(
+                currentStage = stage,
+                startHeight = startHeight,
+                releasedHeight = releasedHeight,
+                velocityY = velocityY,
+                anchors = currentAnchors,
+                velocityThreshold = dragVelocityThresholdPx
+            ))
+        }
+
+        fun scheduleNestedSettle() {
+            nestedSettleJob?.cancel()
+            if (nestedTouchDown || nestedGestureStartHeight == null) return
+            nestedSettleJob = animationScope.launch {
+                delay(120)
+                finishNested(0f)
+            }
+        }
+
+        DisposableEffect(anchors, stage) {
+            onDispose {
+                nestedSettleJob?.cancel()
+                if (nestedGestureStartHeight != null) {
+                    nestedGestureStartHeight = null
+                    releaseDrag()
+                }
+            }
+        }
         val nestedScrollConnection = remember(
             anchors,
             stage,
@@ -402,13 +440,13 @@ fun ThreeStageMapDrawer(
                     if (
                         source != NestedScrollSource.UserInput ||
                         available.y == 0f ||
-                        isAnimatingRelease
+                        (isDragging && nestedGestureStartHeight == null)
                     ) {
                         return Offset.Zero
                     }
 
                     if (nestedGestureStartHeight == null) {
-                        nestedGestureStartHeight = drawerHeight.value
+                        nestedGestureStartHeight = dragHeight ?: drawerHeight.value
                     }
                     isDragging = true
                     val currentHeight = dragHeight ?: drawerHeight.value
@@ -418,114 +456,107 @@ fun ThreeStageMapDrawer(
                         maximum = currentAnchors.expanded.value,
                         maxStretch = rubberBandStretchDp
                     )
-                    nestedSettleJob?.cancel()
-                    nestedSettleJob = animationScope.launch {
-                        delay(120)
-                        val startHeight = nestedGestureStartHeight ?: return@launch
-                        val releasedHeight = dragHeight ?: return@launch
-                        val target = resolveDrawerStageAfterDrag(
-                            currentStage = stage,
-                            startHeight = startHeight,
-                            releasedHeight = releasedHeight,
-                            velocityY = 0f,
-                            anchors = currentAnchors,
-                            velocityThreshold = dragVelocityThresholdPx
-                        )
-                        nestedGestureStartHeight = null
-                        settleDrawer(target, releasedHeight, currentAnchors)
-                    }
-                    return available
+                    scheduleNestedSettle()
+                    return Offset(0f, available.y)
                 }
 
                 override suspend fun onPostFling(
                     consumed: Velocity,
                     available: Velocity
                 ): Velocity {
-                    val currentAnchors = anchors ?: return Velocity.Zero
-                    val startHeight = nestedGestureStartHeight ?: return Velocity.Zero
-                    val releasedHeight = dragHeight ?: return Velocity.Zero
+                    if (nestedTouchDown) return Velocity.Zero
                     nestedSettleJob?.cancel()
-                    nestedGestureStartHeight = null
-                    val target = resolveDrawerStageAfterDrag(
-                        currentStage = stage,
-                        startHeight = startHeight,
-                        releasedHeight = releasedHeight,
-                        velocityY = available.y,
-                        anchors = currentAnchors,
-                        velocityThreshold = dragVelocityThresholdPx
-                    )
-                    settleDrawer(target, releasedHeight, currentAnchors)
+                    finishNested(available.y)
                     return Velocity.Zero
                 }
             }
         }
 
+        val handleWidth by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = when {
+                isDragging -> 58f
+                visibleStage == MapDrawerStage.EXPANDED -> 48f
+                visibleStage == MapDrawerStage.HALF_EXPANDED -> 42f
+                else -> 36f
+            },
+            animationSpec = androidx.compose.animation.core.tween(155),
+            label = "drawerGrip"
+        )
         val handleModifier = Modifier
             .fillMaxWidth()
             .onGloballyPositioned { handleCoordinates = it }
             .pointerInput(anchors, stage) {
                 val currentAnchors = anchors ?: return@pointerInput
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown()
                     nestedSettleJob?.cancel()
                     nestedGestureStartHeight = null
                     val downRootY = handleCoordinates?.localToRoot(down.position)?.y ?: down.position.y
-                    val startHeight = drawerHeight.value
+                    val startHeight = dragHeight ?: drawerHeight.value
                     val velocityTracker = VelocityTracker()
                     velocityTracker.addPosition(down.uptimeMillis, Offset(0f, downRootY))
-                    var lastRootY = downRootY
                     var moved = false
                     down.consume()
-
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            if (!moved) {
-                                cycleStage()
+                    dragHeight = startHeight
+                    isDragging = true
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.singleOrNull() ?: break
+                            if (change.id != down.id || change.isConsumed) break
+                            if (!change.pressed) {
+                                if (!moved) {
+                                    cycleStage()
+                                } else {
+                                    changeStage(resolveDrawerStageAfterDrag(
+                                        currentStage = stage,
+                                        startHeight = startHeight,
+                                        releasedHeight = dragHeight ?: startHeight,
+                                        velocityY = velocityTracker.calculateVelocity().y,
+                                        anchors = currentAnchors,
+                                        velocityThreshold = dragVelocityThresholdPx
+                                    ))
+                                }
+                                change.consume()
                                 break
                             }
 
-                            val releasedHeight = dragHeight ?: drawerHeight.value
-                            val velocityY = runCatching {
-                                velocityTracker.calculateVelocity().y
-                            }.getOrDefault(0f)
-                            val targetStage = resolveDrawerStageAfterDrag(
-                                currentStage = stage,
-                                startHeight = startHeight,
-                                releasedHeight = releasedHeight,
-                                velocityY = velocityY,
-                                anchors = currentAnchors,
-                                velocityThreshold = dragVelocityThresholdPx
-                            )
-                            settleDrawer(targetStage, releasedHeight, currentAnchors)
-                            break
-                        }
-
-                        val rootY = handleCoordinates?.localToRoot(change.position)?.y
-                            ?: change.position.y
-                        velocityTracker.addPosition(change.uptimeMillis, Offset(0f, rootY))
-                        val deltaY = rootY - lastRootY
-                        lastRootY = rootY
-                        if (abs(rootY - downRootY) >= viewConfiguration.touchSlop) {
+                            val rootY = handleCoordinates?.localToRoot(change.position)?.y
+                                ?: change.position.y
+                            velocityTracker.addPosition(change.uptimeMillis, Offset(0f, rootY))
+                            val travel = rootY - downRootY
+                            if (!moved && abs(travel) < viewConfiguration.touchSlop) continue
                             moved = true
-                        }
-                        if (moved) {
-                            isDragging = true
-                            val currentHeight = dragHeight ?: drawerHeight.value
+                            // Use total travel so reversing an overstretch retraces the same curve.
                             dragHeight = applyDrawerRubberBand(
-                                rawHeight = currentHeight - deltaY / density.density,
+                                rawHeight = startHeight - travel / density.density,
                                 minimum = currentAnchors.collapsed.value,
                                 maximum = currentAnchors.expanded.value,
                                 maxStretch = rubberBandStretchDp
                             )
                             change.consume()
                         }
+                    } finally {
+                        // Pointer cancellation, resize and multi-touch must also release ownership.
+                        releaseDrag()
                     }
                 }
             }
             .semantics {
                 role = Role.Button
+                stateDescription = when (stage) {
+                    MapDrawerStage.COLLAPSED -> "已收起"
+                    MapDrawerStage.HALF_EXPANDED -> "半展开"
+                    MapDrawerStage.EXPANDED -> "已展开"
+                }
+                if (stage != MapDrawerStage.EXPANDED) expand {
+                    changeStage(if (stage == MapDrawerStage.COLLAPSED) MapDrawerStage.HALF_EXPANDED else MapDrawerStage.EXPANDED)
+                    true
+                }
+                if (stage != MapDrawerStage.COLLAPSED) collapse {
+                    changeStage(if (stage == MapDrawerStage.EXPANDED) MapDrawerStage.HALF_EXPANDED else MapDrawerStage.COLLAPSED)
+                    true
+                }
                 contentDescription = when (stage) {
                     MapDrawerStage.COLLAPSED -> "展开面板"
                     MapDrawerStage.HALF_EXPANDED -> "展开更多内容"
@@ -544,8 +575,8 @@ fun ThreeStageMapDrawer(
                 .padding(horizontal = horizontalMargin)
                 .drawerHeight { (dragHeight ?: drawerHeight.value).dp }
                 .alpha(if (measuredHeights == null) 0f else 1f)
-                .onGloballyPositioned { coordinates ->
-                    latestOnHeightChanged(coordinates.size.height)
+                .onSizeChanged { size ->
+                    latestOnHeightChanged(size.height)
                 },
             contentAlignment = Alignment.BottomCenter
         ) {
@@ -572,7 +603,7 @@ fun ThreeStageMapDrawer(
                     ) {
                         Box(
                             modifier = Modifier
-                                .widthIn(min = 36.dp, max = 36.dp)
+                                .widthIn(min = handleWidth.dp, max = handleWidth.dp)
                                 .height(5.dp)
                                 .clip(RoundedCornerShape(3.dp))
                                 .background(
@@ -588,6 +619,23 @@ fun ThreeStageMapDrawer(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
+                                // Observe without consuming. A pause with a finger still down is
+                                // not a release; the timeout is only a fallback for missing flings.
+                                .pointerInput(anchors, stage) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        nestedTouchDown = true
+                                        nestedSettleJob?.cancel()
+                                        try {
+                                            do {
+                                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            } while (event.changes.any { it.pressed })
+                                        } finally {
+                                            nestedTouchDown = false
+                                            scheduleNestedSettle()
+                                        }
+                                    }
+                                }
                                 .nestedScroll(nestedScrollConnection)
                                 .verticalScroll(scrollState)
                         ) {

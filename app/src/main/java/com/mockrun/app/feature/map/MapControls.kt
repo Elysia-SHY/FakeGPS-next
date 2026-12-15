@@ -24,6 +24,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mockrun.app.core.designsystem.AppShapes
@@ -189,12 +192,7 @@ fun MapVerticalZoomControl(
 /**
  * 搜索结果三态承载 —— 定位面板与路线面板共用。
  *
- * 旧实现只在 `searchResults.isNotEmpty()` 时渲染列表：搜索中与「无匹配结果」两种
- * 状态完全没有承载，用户看到的是面板毫无变化。这里补齐「搜索中 / 无匹配 / 有结果」。
- *
- * 关于错误态：MapViewModel.performSearch 只暴露 `isSearching` 与 `searchResults`，
- * 没有对外错误通道（LocationSearchService.search 也不抛出可见异常），因此这里
- * **不臆造**「网络错误」文案，空态只做「未找到匹配的地点」。
+ * Share loading, failure and no-match feedback across both drawers and the search sheet.
  */
 @Composable
 fun MapSearchState(
@@ -202,13 +200,14 @@ fun MapSearchState(
     query: String,
     resultCount: Int,
     loadingText: String = "正在检索地点…",
-    emptyText: String = "未找到匹配的地点，换个关键词或直接输入坐标"
+    emptyText: String = "未找到匹配的地点，换个关键词或直接输入坐标",
+    searchError: String? = null
 ) {
-    val showEmpty = !isSearching && query.isNotBlank() && resultCount == 0
-    if (!isSearching && !showEmpty) return
+    if (query.isBlank() || (!isSearching && resultCount > 0 && searchError == null)) return
+    val isError = !isSearching && searchError != null
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
         shape = AppShapes.card,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -232,15 +231,15 @@ fun MapSearchState(
                 Icon(
                     imageVector = Icons.Default.Search,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.outline,
+                    tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
                     modifier = Modifier.size(16.dp)
                 )
             }
             Spacer(Modifier.width(10.dp))
             Text(
-                text = if (isSearching) loadingText else emptyText,
+                text = if (isSearching) loadingText else searchError ?: emptyText,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

@@ -1,5 +1,11 @@
 package com.mockrun.app.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.mockrun.app.core.designsystem.AtlasSearchField
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -65,7 +71,14 @@ fun BookmarkBottomSheet(
     val isLiquidGlass = LocalLiquidGlassEnabled.current
     var pendingDelete by remember { mutableStateOf<Route?>(null) }
 
+    var query by rememberSaveable(kind) { mutableStateOf("") }
+    val matches = remember(items, query) {
+        if (query.isBlank()) items else items.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    }
+
     ModalBottomSheet(
+        dragHandle = null,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         onDismissRequest = onDismissRequest,
         containerColor = Color.Transparent,
         shape = AppShapes.sheet,
@@ -79,195 +92,211 @@ fun BookmarkBottomSheet(
             elevation = 8.dp
         ) {
             GlassDialogWindowEffect(isLiquidGlass)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp)
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding(),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isLocation) "地点收藏" else "航线收藏",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = if (isLocation) "收藏本中的地点坐标，点按即可跳转定位" else "收藏本中的模拟航线，点按即可载入",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                val badgeContainer = if (items.isEmpty()) {
-                    MaterialTheme.colorScheme.surfaceContainerHighest
-                } else {
-                    MaterialTheme.colorScheme.primaryContainer
-                }
-                val badgeContent = if (items.isEmpty()) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = badgeContainer,
-                    contentColor = badgeContent
-                ) {
-                    Text(
-                        text = "${items.size} 条",
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        maxLines = 1
-                    )
-                }
-            }
+                item("header") {
+                    Column {
+                        BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
 
-            if (isLocation) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "选择时随机偏移",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "只改变本次定位，不修改收藏坐标",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Box(
-                        modifier = Modifier.minTouchTarget(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Switch(
-                            checked = randomOffsetSettings.enabled,
-                            onCheckedChange = { enabled ->
-                                onRandomOffsetSettingsChange(randomOffsetSettings.copy(enabled = enabled))
-                                onRandomOffsetSettingsChangeFinished()
-                            }
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "偏移距离",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "${randomOffsetSettings.minRadiusMeters}–${randomOffsetSettings.maxRadiusMeters} 米",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (randomOffsetSettings.enabled) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-                RangeSlider(
-                    value = randomOffsetSettings.minRadiusMeters.toFloat()..
-                        randomOffsetSettings.maxRadiusMeters.toFloat(),
-                    onValueChange = { range ->
-                        val minRadius = range.start.roundToInt()
-                            .coerceIn(BookmarkLocationOffset.MIN_RADIUS_METERS, BookmarkLocationOffset.MAX_RADIUS_METERS)
-                        val maxRadius = range.endInclusive.roundToInt()
-                            .coerceIn(minRadius, BookmarkLocationOffset.MAX_RADIUS_METERS)
-                        onRandomOffsetSettingsChange(
-                            randomOffsetSettings.copy(
-                                minRadiusMeters = minRadius,
-                                maxRadiusMeters = maxRadius
-                            )
-                        )
-                    },
-                    onValueChangeFinished = onRandomOffsetSettingsChangeFinished,
-                    enabled = randomOffsetSettings.enabled,
-                    valueRange = BookmarkLocationOffset.MIN_RADIUS_METERS.toFloat()..
-                        BookmarkLocationOffset.MAX_RADIUS_METERS.toFloat(),
-                    colors = SliderDefaults.colors(
-                        activeTrackColor = MaterialTheme.colorScheme.primary
-                    )
-                )
-                Spacer(Modifier.height(12.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Spacer(Modifier.height(12.dp))
-            }
-
-            if (items.isEmpty()) {
-                // 空态按类型区分 —— 两种收藏的引导动作不同，不合并文案。
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(160.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.size(64.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isLocation) Icons.Default.Place else Icons.Default.Route,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(30.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isLocation) "地点收藏" else "航线收藏",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = if (isLocation) "点按地点即可跳转定位" else "点按航线即可载入",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            val badgeContainer = if (items.isEmpty()) {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer
+                            }
+                            val badgeContent = if (items.isEmpty()) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = badgeContainer,
+                                contentColor = badgeContent
+                            ) {
+                                Text(
+                                    text = if (query.isBlank()) "${items.size} 条" else "${matches.size}/${items.size}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    maxLines = 1
                                 )
                             }
                         }
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = if (isLocation) "还没有收藏地点" else "还没有收藏航线",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = if (isLocation) "在地图上选好位置后点「收藏此点」" else "在路线标签画好航线后点「收藏」",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+
+                        if (isLocation) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "选择时随机偏移",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = "只改变本次定位，不修改收藏坐标",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Box(
+                                    modifier = Modifier.minTouchTarget(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Switch(
+                                        checked = randomOffsetSettings.enabled,
+                                        onCheckedChange = { enabled ->
+                                            onRandomOffsetSettingsChange(randomOffsetSettings.copy(enabled = enabled))
+                                            onRandomOffsetSettingsChangeFinished()
+                                        }
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = randomOffsetSettings.enabled,
+                                enter = expandVertically(tween(210)),
+                                exit = shrinkVertically(tween(155))
+                            ) {
+                                Column {
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "偏移距离",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "${randomOffsetSettings.minRadiusMeters}–${randomOffsetSettings.maxRadiusMeters} 米",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (randomOffsetSettings.enabled) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                    RangeSlider(
+                                        value = randomOffsetSettings.minRadiusMeters.toFloat()..
+                                            randomOffsetSettings.maxRadiusMeters.toFloat(),
+                                        onValueChange = { range ->
+                                            val minRadius = range.start.roundToInt()
+                                                .coerceIn(BookmarkLocationOffset.MIN_RADIUS_METERS, BookmarkLocationOffset.MAX_RADIUS_METERS)
+                                            val maxRadius = range.endInclusive.roundToInt()
+                                                .coerceIn(minRadius, BookmarkLocationOffset.MAX_RADIUS_METERS)
+                                            onRandomOffsetSettingsChange(
+                                                randomOffsetSettings.copy(
+                                                    minRadiusMeters = minRadius,
+                                                    maxRadiusMeters = maxRadius
+                                                )
+                                            )
+                                        },
+                                        onValueChangeFinished = onRandomOffsetSettingsChangeFinished,
+                                        enabled = randomOffsetSettings.enabled,
+                                        valueRange = BookmarkLocationOffset.MIN_RADIUS_METERS.toFloat()..
+                                            BookmarkLocationOffset.MAX_RADIUS_METERS.toFloat(),
+                                        colors = SliderDefaults.colors(
+                                            activeTrackColor = MaterialTheme.colorScheme.primary
+                                        )
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Spacer(Modifier.height(12.dp))
+                        }
+
+                        if (items.isNotEmpty() && (items.size >= 4 || query.isNotEmpty())) {
+                            AtlasSearchField(query, { query = it }, "搜索收藏名称", { query = "" })
+                        }
                     }
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(items, key = { it.id }) { route ->
+                if (matches.isEmpty()) {
+                    item("empty") {
+                        if (items.isNotEmpty()) {
+                            TextButton(onClick = { query = "" }) { Text("没有找到收藏，清除搜索") }
+                        } else {
+                            // 空态按类型区分 —— 两种收藏的引导动作不同，不合并文案。
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 160.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier.size(64.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (isLocation) Icons.Default.Place else Icons.Default.Route,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(30.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(12.dp))
+                                    Text(
+                                        text = if (isLocation) "还没有收藏地点" else "还没有收藏航线",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = if (isLocation) "在地图上选好位置后点「收藏此点」" else "在路线标签画好航线后点「收藏」",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    items(matches, key = { it.id }) { route ->
                         val isCurrent = !isLocation && selectedRouteId == route.id
                         Surface(
                             onClick = { onSelect(route) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().animateItem(),
                             shape = MaterialTheme.shapes.large,
                             color = MaterialTheme.colorScheme.surfaceContainer,
                             border = if (isCurrent) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null
@@ -275,7 +304,7 @@ fun BookmarkBottomSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                                    .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Surface(
@@ -309,7 +338,7 @@ fun BookmarkBottomSheet(
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Spacer(Modifier.height(2.dp))
@@ -326,7 +355,7 @@ fun BookmarkBottomSheet(
                                         } ?: "坐标缺失",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
@@ -353,9 +382,6 @@ fun BookmarkBottomSheet(
                         }
                     }
                 }
-            }
-
-            Spacer(Modifier.height(16.dp))
             }
         }
     }

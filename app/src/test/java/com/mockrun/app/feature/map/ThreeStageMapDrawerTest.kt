@@ -7,6 +7,39 @@ import org.junit.Test
 
 class ThreeStageMapDrawerTest {
 
+    @Test fun resizeThroughZeroHeightDoesNotThrow() {
+        for (height in listOf(0.dp, 1.dp, 2.dp)) {
+            val anchors = calculateThreeStageDrawerAnchors(
+                height, 112.dp, 112.dp, DrawerContentHeights(60.dp, 240.dp, 520.dp)
+            )
+            assertTrue(anchors.collapsed <= anchors.halfExpanded)
+            assertTrue(anchors.halfExpanded <= anchors.expanded)
+        }
+    }
+
+    @Test fun shortLandscapeReservesTheGripBeforeAnchorSpacing() {
+        val anchors = calculateThreeStageDrawerAnchors(
+            320.dp, 112.dp, 112.dp, DrawerContentHeights(60.dp, 240.dp, 520.dp)
+        )
+        assertOrderedAndOnScreen(anchors, 320.dp)
+        assertTrue(anchors.surfaceHeightFor(MapDrawerStage.COLLAPSED) > 32.dp)
+        assertTrue(anchors.expanded <= 320.dp - 112.dp - 24.dp)
+    }
+
+    @Test fun interruptedExpansionCanBePulledBackFromItsPresentedHeight() {
+        val anchors = testAnchors()
+        val collapsed = anchors.collapsed.value
+        val half = anchors.halfExpanded.value
+        val start = collapsed + (half - collapsed) * 0.8f
+        assertEquals(MapDrawerStage.COLLAPSED, resolveDrawerStageAfterDrag(
+            currentStage = MapDrawerStage.EXPANDED,
+            startHeight = start,
+            releasedHeight = collapsed + (half - collapsed) * 0.1f,
+            velocityY = 0f,
+            anchors = anchors
+        ))
+    }
+
     @Test
     fun `measured content produces three ordered anchors on compact phones`() {
         val cases = listOf(

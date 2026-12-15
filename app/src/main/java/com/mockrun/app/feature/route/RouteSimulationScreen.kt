@@ -1,9 +1,6 @@
 package com.mockrun.app.feature.route
 
-import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,7 +38,6 @@ import com.mockrun.app.domain.model.RouteMode
 import com.mockrun.app.domain.model.SimulationStatus
 import com.mockrun.app.ui.viewmodel.MapViewModel
 import com.mockrun.app.ui.viewmodel.SimulationViewModel
-import com.mockrun.app.util.Diag
 import com.mockrun.app.util.InjectionModePrefs
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -57,7 +53,7 @@ fun RouteSimulationScreen(
     val context = LocalContext.current
     val simState by simulationViewModel.state.collectAsState()
     val selectedRoute by mapViewModel.selectedRoute.collectAsState()
-    val savedRoutes by mapViewModel.savedRoutes.collectAsState()
+    val savedRoutes by mapViewModel.savedTracks.collectAsState()
     val sensorState by simulationViewModel.sensorState.collectAsState()
     val filterChipColors = appFilterChipColors()
 
@@ -72,30 +68,7 @@ fun RouteSimulationScreen(
     var showRoutePickerDialog by remember { mutableStateOf(false) }
     var isRootActive by remember { mutableStateOf<Boolean?>(null) }
 
-    val gpxPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        uri?.let {
-            // 解析与流的打开/关闭都在 ViewModel 的 IO 任务内完成。
-            runCatching {
-                mapViewModel.importGpx(context, it, "导入GPX路线") { count ->
-                    // 只有真的解析出 >= 2 个点才算成功。
-                    if (count >= 2) {
-                        Toast.makeText(context, "GPX 路线导入成功并已载入（$count 个点）", Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(
-                            context,
-                            "该 GPX 只解析出 $count 个点，至少需要 2 个点才能构成路线",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }
-            }.onFailure { e ->
-                Diag.w("RouteSimulation", "GPX 导入失败", e)
-                Toast.makeText(context, "导入失败：${e.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
+    val gpxPickerLauncher = rememberGpxPickerLauncher(mapViewModel)
 
     LaunchedEffect(Unit) {
         val rootOk = rootBridge.isRootAvailable()
@@ -987,9 +960,10 @@ fun RouteSimulationScreen(
                                     .padding(vertical = 4.dp)
                                     .clip(MaterialTheme.shapes.medium)
                                     .clickable {
-                                        mapViewModel.selectRoute(route)
-                                        showRoutePickerDialog = false
-                                        Toast.makeText(context, "已载入路线: ${route.name}", Toast.LENGTH_SHORT).show()
+                                        mapViewModel.selectRoute(route) {
+                                            showRoutePickerDialog = false
+                                            Toast.makeText(context, "已载入路线：${route.name}", Toast.LENGTH_SHORT).show()
+                                        }
                                     },
                                 shape = MaterialTheme.shapes.medium,
                                 colors = CardDefaults.outlinedCardColors(

@@ -66,6 +66,8 @@ class SettingsScreenTest {
             compose.onNodeWithText("路线库").performClick()
             compose.runOnIdle { assertTrue(libraryOpened) }
         } finally {
+            activity.setContent { }
+            compose.waitForIdle()
             controller.pause().stop().destroy()
         }
     }

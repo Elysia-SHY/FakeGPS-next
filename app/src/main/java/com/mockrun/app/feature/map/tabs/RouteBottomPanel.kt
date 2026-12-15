@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -392,6 +393,7 @@ private fun CompactParamChip(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RouteCompactDrawerSummary(
     stage: RouteStage,
@@ -408,6 +410,7 @@ private fun RouteCompactDrawerSummary(
     onStartSimulation: (() -> Unit)? = null,
     onOpenConfig: (() -> Unit)? = null
 ) {
+    val largeText = LocalDensity.current.fontScale >= 1.3f
     val title = when (stage) {
         RouteStage.SELECTING -> if (waypoints.isEmpty()) "规划路线" else "${waypoints.size} 个航点"
         RouteStage.READY -> "路线已就绪"
@@ -440,7 +443,7 @@ private fun RouteCompactDrawerSummary(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(40.dp)
+                        .heightIn(min = 40.dp)
                         .clickable(onClick = onExpand),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -455,7 +458,7 @@ private fun RouteCompactDrawerSummary(
                         text = "$title · $detail",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        maxLines = if (largeText) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
@@ -479,15 +482,17 @@ private fun RouteCompactDrawerSummary(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    maxItemsInEachRow = if (largeText) 1 else Int.MAX_VALUE
                 ) {
                     if (onUndoWaypoint != null) {
                         CompactUndoChip(
                             enabled = waypoints.isNotEmpty(),
-                            onUndo = onUndoWaypoint
+                            onUndo = onUndoWaypoint,
+                            modifier = Modifier.align(Alignment.CenterVertically)
                         )
                     }
                     Button(
@@ -498,7 +503,7 @@ private fun RouteCompactDrawerSummary(
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .heightIn(min = 44.dp),
                         shape = AppShapes.button,
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
@@ -508,7 +513,7 @@ private fun RouteCompactDrawerSummary(
                             text = if (waypoints.isEmpty()) "添加起点" else "添加第 ${waypoints.size + 1} 点",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1
+                            maxLines = if (largeText) 2 else 1
                         )
                     }
                     Button(
@@ -516,7 +521,7 @@ private fun RouteCompactDrawerSummary(
                         enabled = waypoints.size >= 2,
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .heightIn(min = 44.dp),
                         shape = AppShapes.button,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = AppSemanticColors.current.success,
@@ -532,7 +537,7 @@ private fun RouteCompactDrawerSummary(
                             text = "完成规划",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1
+                            maxLines = if (largeText) 2 else 1
                         )
                     }
                 }
@@ -549,7 +554,7 @@ private fun RouteCompactDrawerSummary(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(40.dp)
+                        .heightIn(min = 40.dp)
                         .clickable(onClick = onExpand),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -564,7 +569,7 @@ private fun RouteCompactDrawerSummary(
                         text = "$title · $detail",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        maxLines = if (largeText) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
@@ -585,7 +590,7 @@ private fun RouteCompactDrawerSummary(
                     enabled = waypoints.size >= 2,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp),
+                        .heightIn(min = 44.dp),
                     shape = AppShapes.button,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -598,7 +603,7 @@ private fun RouteCompactDrawerSummary(
                         text = "开始模拟",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1
+                        maxLines = if (largeText) 2 else 1
                     )
                 }
             }
@@ -606,7 +611,7 @@ private fun RouteCompactDrawerSummary(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .heightIn(min = 44.dp)
                     .clickable(onClick = onExpand)
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -622,7 +627,7 @@ private fun RouteCompactDrawerSummary(
                     text = "$title · $detail",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    maxLines = if (largeText) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
@@ -706,12 +711,15 @@ fun RouteBottomPanel(
     searchQuery: String = "",
     searchResults: List<SearchResultItem> = emptyList(),
     isSearching: Boolean = false,
+    searchError: String? = null,
     onSearchQueryChange: (String) -> Unit = {},
     onSearchResultSelect: (SearchResultItem) -> Unit = {},
     onClearSearch: () -> Unit = {},
     onAddWaypoint: () -> Unit,
     onFinishSelecting: () -> Unit,
     onUndoWaypoint: () -> Unit,
+    onRemoveWaypoint: (Int) -> Unit,
+    onReverseWaypoints: () -> Unit,
     onClearWaypoints: () -> Unit,
     onReselect: () -> Unit,
     onOpenConfig: () -> Unit,
@@ -798,7 +806,7 @@ fun RouteBottomPanel(
             }
 
             // Search Results Dropdown List
-            if (searchResults.isNotEmpty()) {
+            if (!isSearching && searchError == null && searchResults.isNotEmpty()) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -855,13 +863,13 @@ fun RouteBottomPanel(
                     }
                 }
             } else {
-                // 搜索中 / 无匹配结果 两态承载（旧实现只在数组非空时渲染，两种状态都无反馈）
                 MapSearchState(
                     isSearching = isSearching,
                     query = searchQuery,
                     resultCount = searchResults.size,
                     loadingText = "正在检索航点…",
-                    emptyText = "未找到匹配的航点，换个关键词或直接在地图上点选"
+                    emptyText = "未找到匹配的航点，换个关键词或直接在地图上点选",
+                    searchError = searchError
                 )
             }
         }
@@ -902,7 +910,11 @@ fun RouteBottomPanel(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    RouteStageIndicator(stage = stage, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { drawerStage = MapDrawerStage.EXPANDED }) {
+                        Text("编辑航点")
+                        Icon(Icons.Default.KeyboardArrowUp, null)
+                    }
+                    Spacer(Modifier.weight(1f))
                     // 第二档（半展开态）同样直接露出紧凑「撤回」，不必拉到第三档。
                     CompactUndoChip(
                         enabled = waypoints.isNotEmpty(),
@@ -958,67 +970,9 @@ fun RouteBottomPanel(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            // 阶段标识 + 航点计数
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RouteStageIndicator(stage = stage, modifier = Modifier.weight(1f))
-                                Text(
-                                    text = "${waypoints.size} 个航点",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            WaypointWorkspace(waypoints = waypoints)
-
-                            // 撤销 / 清空：独立一行 + 48dp 触区，与下方主按钮之间隔一条分隔线
-                            if (waypoints.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    OutlinedButton(
-                                        onClick = onUndoWaypoint,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp),
-                                        shape = AppShapes.button,
-                                        contentPadding = PaddingValues(horizontal = 8.dp)
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Filled.Undo, null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(5.dp))
-                                        Text("撤回上一点", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                                    }
-                                    OutlinedButton(
-                                        onClick = onClearWaypoints,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp),
-                                        shape = AppShapes.button,
-                                        contentPadding = PaddingValues(horizontal = 8.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.DeleteOutline,
-                                            null,
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.error
-                                        )
-                                        Spacer(Modifier.width(5.dp))
-                                        Text(
-                                            "清空全部",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.error,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                            }
+                            WaypointEditor(
+                                waypoints, onRemoveWaypoint, onReverseWaypoints, onClearWaypoints
+                            )
 
                             RouteSelectionActions(
                                 waypointCount = waypoints.size,
@@ -1026,21 +980,6 @@ fun RouteBottomPanel(
                                 onAddWaypoint = onAddWaypoint,
                                 onFinishSelecting = onFinishSelecting
                             )
-
-                            // 选点不足 2 点：说明为什么「完成规划」不可用。
-                            // 原先只靠按钮禁用表达，用户看不出差在哪一步
-                            // （MapScreen 的 routeStage 也会悄悄退回 SELECTING）。
-                            if (waypoints.size < 2) {
-                                Text(
-                                    text = if (waypoints.isEmpty()) {
-                                        "选择起点和终点后即可完成规划"
-                                    } else {
-                                        "再选一个终点即可完成规划"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = AppSemanticColors.current.warning
-                                )
-                            }
                         }
                     }
 

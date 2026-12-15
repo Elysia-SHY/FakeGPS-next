@@ -73,6 +73,8 @@ class FeatureDashboardTest {
                 compose.onNodeWithText("功能").assertExists()
             }
         } finally {
+            activity.setContent { }
+            compose.waitForIdle()
             controller.pause().stop().destroy()
         }
     }

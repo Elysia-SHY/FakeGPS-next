@@ -46,6 +46,7 @@ fun LocationControlPanel(
     searchQuery: String,
     searchResults: List<SearchResultItem>,
     isSearching: Boolean,
+    searchError: String? = null,
     savedLocations: List<Route> = emptyList(),
     savedTracks: List<Route> = emptyList(),
     activeRule: MultiTargetRule? = null,
@@ -406,7 +407,9 @@ fun LocationControlPanel(
             }
 
             // 3. Search Results Overlay —— 有结果 / 搜索中 / 无匹配 三态
-            if (drawerStage != MapDrawerStage.COLLAPSED && searchResults.isNotEmpty()) {
+            if (drawerStage != MapDrawerStage.COLLAPSED && !isSearching &&
+                searchError == null && searchResults.isNotEmpty()
+            ) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -458,13 +461,13 @@ fun LocationControlPanel(
                     }
                 }
             } else if (drawerStage != MapDrawerStage.COLLAPSED) {
-                // 旧实现只在数组非空时渲染 —— 搜索中与「无匹配结果」两种状态没有任何反馈
                 MapSearchState(
                     isSearching = isSearching,
                     query = searchQuery,
                     resultCount = searchResults.size,
                     loadingText = "正在检索地点…",
-                    emptyText = "未找到匹配的地点，换个关键词或直接在地图上点选"
+                    emptyText = "未找到匹配的地点，换个关键词或直接在地图上点选",
+                    searchError = searchError
                 )
             }
 

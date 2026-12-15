@@ -1,10 +1,10 @@
 ﻿package com.mockrun.app.core.location
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -20,6 +20,7 @@ object LocationSearchService {
 
     private const val CONNECT_TIMEOUT_MS = 6000
     private const val READ_TIMEOUT_MS = 6000
+    private const val MAX_RESPONSE_BYTES = 256 * 1024
     private const val USER_AGENT = "MockRunApp/1.8"
 
     private val COORD_REGEX = Regex("""^\s*([+-]?\d+(?:\.\d+)?)\s*[,，\s]\s*([+-]?\d+(?:\.\d+)?)\s*$""")
@@ -73,16 +74,22 @@ object LocationSearchService {
             }
 
             if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                return emptyList()
+                throw MapSearchUnavailable()
             }
 
-            val responseText = connection.inputStream.bufferedReader().use(BufferedReader::readText)
+            val responseText = connection.inputStream.use { it.readMapResponse(MAX_RESPONSE_BYTES) }
             val json = JSONObject(responseText)
-            val features = json.optJSONArray("features") ?: return emptyList()
+            val features = json.optJSONArray("features") ?: throw MapSearchUnavailable()
 
             parseFeatures(features, trimmedQuery)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (tooLarge: MapResponseTooLarge) {
+            throw tooLarge
+        } catch (unavailable: MapSearchUnavailable) {
+            throw unavailable
         } catch (_: Exception) {
-            emptyList()
+            throw MapSearchUnavailable()
         } finally {
             connection?.disconnect()
         }

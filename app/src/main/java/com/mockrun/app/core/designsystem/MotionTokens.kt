@@ -42,8 +42,8 @@ object MotionTokens {
         stiffness = 440f
     )
     val DockJellySpringSpec = spring<Float>(
-        dampingRatio = 0.55f,
-        stiffness = 350f
+        dampingRatio = 0.67f,
+        stiffness = 695f
     )
     val DockTouchDownSpringSpec = spring<Float>(
         dampingRatio = 0.90f,
@@ -51,9 +51,14 @@ object MotionTokens {
         visibilityThreshold = 0.001f
     )
     val DockSnapSpringSpec = spring<Float>(
-        dampingRatio = 0.65f,
-        stiffness = 400f,
-        visibilityThreshold = 0.001f
+        dampingRatio = 0.86f,
+        stiffness = 855f,
+        visibilityThreshold = 0.004f
+    )
+    val DockReleaseSpringSpec = spring<Float>(
+        dampingRatio = 0.61f,
+        stiffness = 560f,
+        visibilityThreshold = 0.003f
     )
 }
 

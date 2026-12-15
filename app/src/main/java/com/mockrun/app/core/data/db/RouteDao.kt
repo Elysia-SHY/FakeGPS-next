@@ -17,6 +17,13 @@ interface RouteDao {
     @Update
     suspend fun updateRoute(route: RouteEntity)
 
+    // 修改元数据不回写 UI 中的旧航点快照，也不覆盖另一项并发编辑。
+    @Query("UPDATE routes SET name = :name WHERE id = :id")
+    suspend fun renameRoute(id: Long, name: String): Int
+
+    @Query("UPDATE routes SET mode = :mode WHERE id = :id")
+    suspend fun setRouteMode(id: Long, mode: String): Int
+
     @Query("DELETE FROM routes WHERE id = :id")
     suspend fun deleteRouteById(id: Long)
 }

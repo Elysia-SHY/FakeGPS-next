@@ -1,11 +1,27 @@
 package com.mockrun.app.core.data.db
 
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
+import java.io.IOException
+
+private const val INLINE_TRACK_BYTES = 512 * 1024
+private const val TRACK_CHUNK_CHARACTERS = 256 * 1024
+private const val MAX_TRACK_READ_BYTES = 32 * 1024 * 1024
+
+internal class TrackPayloadReadException(message: String, cause: Throwable? = null) : IOException(message, cause)
+internal const val TRACK_INCOMPLETE_MESSAGE = "无法完整读取轨迹，原始记录未更改"
+
+data class TrackReadHead(
+    @Embedded val track: TrackEntity,
+    val payloadBytes: Int,
+    val payloadCharacters: Int
+)
 
 /** 列表页只读元数据，避免把 pointsJson 整行拉进内存。 */
 data class TrackSummary(
@@ -31,8 +47,51 @@ interface TrackDao {
     )
     fun observeSummaries(): Flow<List<TrackSummary>>
 
-    @Query("SELECT * FROM tracks WHERE id = :id LIMIT 1")
-    suspend fun getTrackById(id: Long): TrackEntity?
+    // Inline a normal-sized payload in one cursor row; don't ask Android to put
+    // a very large, otherwise valid JSON column into its bounded CursorWindow.
+    @Query(
+        """
+        SELECT id, name,
+               CASE WHEN length(CAST(pointsJson AS BLOB)) <= $INLINE_TRACK_BYTES
+                    THEN pointsJson ELSE '' END AS pointsJson,
+               distanceMeters, durationMs, avgSpeedKmh, avgCadenceSpm, stepCount,
+               pointCount, startedAt, endedAt, isClosed, hasAltitude, isFavorite,
+               length(CAST(pointsJson AS BLOB)) AS payloadBytes,
+               length(pointsJson) AS payloadCharacters
+        FROM tracks WHERE id = :id LIMIT 1
+        """
+    )
+    suspend fun readTrackHead(id: Long): TrackReadHead?
+
+    @Query("SELECT substr(pointsJson, :start, :count) FROM tracks WHERE id = :id LIMIT 1")
+    suspend fun readTrackChunk(id: Long, start: Int, count: Int): String?
+
+    /**
+     * All reads share a transaction snapshot; a concurrent delete cannot leave a
+     * partially fetched track. SQLite TEXT offsets are Unicode code points, not
+     * JVM UTF-16 code units or UTF-8 bytes. At up to 4 bytes per code point, a
+     * chunk fits comfortably in a normal Android CursorWindow.
+     */
+    @Transaction
+    suspend fun getTrackById(id: Long): TrackEntity? {
+        val head = readTrackHead(id) ?: return null
+        if (head.payloadBytes <= INLINE_TRACK_BYTES) return head.track
+        if (head.payloadBytes > MAX_TRACK_READ_BYTES) throw TrackPayloadReadException("轨迹数据过大，原始记录仍保留")
+        if (head.payloadCharacters <= 0) throw TrackPayloadReadException(TRACK_INCOMPLETE_MESSAGE)
+        val buffer = StringBuilder(head.payloadCharacters)
+        var read = 0
+        var readBytes = 0
+        while (read < head.payloadCharacters) {
+            val count = minOf(TRACK_CHUNK_CHARACTERS, head.payloadCharacters - read)
+            val chunk = readTrackChunk(id, read + 1, count) ?: throw TrackPayloadReadException(TRACK_INCOMPLETE_MESSAGE)
+            if (chunk.codePointCount(0, chunk.length) != count) throw TrackPayloadReadException(TRACK_INCOMPLETE_MESSAGE)
+            buffer.append(chunk)
+            readBytes += chunk.toByteArray(Charsets.UTF_8).size
+            read += count
+        }
+        if (readBytes != head.payloadBytes) throw TrackPayloadReadException(TRACK_INCOMPLETE_MESSAGE)
+        return head.track.copy(pointsJson = buffer.toString())
+    }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTrack(track: TrackEntity): Long

@@ -324,8 +324,11 @@ private fun GlassQualityPicker() {
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            if (detailed) "卡片和悬浮控件也实时采样背景，功耗较高。"
-            else "仅地图面板与底栏使用实时玻璃。",
+            when {
+                !detailed -> "底栏不采样背景，地图面板保留玻璃效果。"
+                GlassCapabilities.supportsRefraction -> "按住或横拖底栏可看到实时折射，功耗较高。"
+                else -> "支持背景模糊；底栏折射需要 Android 13 或更新版本。"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = scheme.onSurfaceVariant
         )

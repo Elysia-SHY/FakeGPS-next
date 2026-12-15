@@ -33,3 +33,13 @@ build/
 # Local scratch: UI overhaul patch scripts, APK signature files
 .patch/
 *.idsig
+
+# Local Android signing material
+/keystore/
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pkcs8
+*.pem
+signing-lineage*.bin

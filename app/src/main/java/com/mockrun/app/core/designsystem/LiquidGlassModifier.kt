@@ -53,7 +53,8 @@ object LiquidGlassDefaults {
     val BlurRadius = 14.dp
     val RefractionHeight = 24.dp
     val RefractionAmount = 30.dp
-    const val BackdropSamplingScale = 0.5f
+    // Only the blurred source is sampled; text, borders and icons stay at native resolution.
+    const val BackdropSamplingScale = 0.40f
 
     fun isEnabled(context: Context): Boolean {
         val preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
