@@ -945,12 +945,6 @@ fun MapScreen(
                 ) {
                     // Left: Address Pill (Clickable to center)
                     val activeRule = multiTargetRules.find { it.key == activeTargetKey }
-                    val activeRuleColor = activeRule?.let {
-                        runCatching { Color(android.graphics.Color.parseColor(it.colorHex)) }
-                            .logFailure("MapScreen", "parse active rule color", Diag.Level.DEBUG)
-                            .getOrNull()
-                    } ?: MaterialTheme.colorScheme.primary
-
                     AtlasSurface(
                         modifier = Modifier
                             .weight(1f, fill = false)
@@ -964,36 +958,21 @@ fun MapScreen(
                             },
                         isLiquidGlass = isLiquidGlass,
                         shape = AppShapes.card,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        containerColor = MaterialTheme.colorScheme.surface,
                         contentColor = MaterialTheme.colorScheme.onSurface,
-                        elevation = if (isLiquidGlass) 12.dp else 4.dp
+                        elevation = 3.dp
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(11.dp)
                         ) {
-                            // 设计稿 .topbar__pin —— 34dp / r12 着色图标块
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(AppShapes.iconLg)
-                                    .background(activeRuleColor.copy(alpha = 0.18f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Default.LocationOn,
-                                    contentDescription = null,
-                                    tint = activeRuleColor,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
                             // 主次文：主 = 当前目标，次 = 当前状态 + 地址。
                             // 两行都会被 ellipsis，完整值通过语义描述可达
                             // （读屏与长按无障碍均可取到全文）。
-                            val topTitle = if (activeMapTab == MapTab.ROUTE) "路线巡航"
+                            val topTitle = if (activeMapTab == MapTab.ROUTE) "路线"
                                 else if (activeRule != null) "${activeRule.appName} 独立分流"
-                                else "全局模拟"
+                                else "定位 · 全局"
                             val topStateText = when {
                                 activeMapTab == MapTab.ROUTE && routeStage == RouteStage.RUNNING -> "巡航中"
                                 activeMapTab == MapTab.ROUTE && routeStage == RouteStage.READY -> "路线就绪"
@@ -1043,9 +1022,9 @@ fun MapScreen(
                     AtlasSurface(
                         isLiquidGlass = isLiquidGlass,
                         shape = AppShapes.card,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        containerColor = MaterialTheme.colorScheme.surface,
                         contentColor = MaterialTheme.colorScheme.onSurface,
-                        elevation = if (isLiquidGlass) 12.dp else 4.dp
+                        elevation = 3.dp
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
@@ -1057,7 +1036,7 @@ fun MapScreen(
                                     onClick = { showMapTypeMenu = true },
                                     modifier = Modifier.size(48.dp)
                                 ) {
-                                    Icon(Icons.Default.Layers, contentDescription = "切换底图API", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Default.Layers, contentDescription = "切换底图API", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
                                 }
                                 DropdownMenu(
                                     expanded = showMapTypeMenu,
@@ -1097,9 +1076,9 @@ fun MapScreen(
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Bookmark,
+                                    imageVector = Icons.Default.BookmarkBorder,
                                     contentDescription = if (activeMapTab == MapTab.LOCATION) "地点收藏" else "航线收藏",
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -1111,9 +1090,9 @@ fun MapScreen(
                                     modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.FiberManualRecord,
+                                        imageVector = Icons.Default.RadioButtonChecked,
                                         contentDescription = "轨迹录制",
-                                        tint = MaterialTheme.colorScheme.error,
+                                        tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -1129,7 +1108,7 @@ fun MapScreen(
                                         Icon(
                                             Icons.Default.MoreVert,
                                             contentDescription = "更多路线工具",
-                                            tint = MaterialTheme.colorScheme.primary,
+                                            tint = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -1488,15 +1467,7 @@ fun MapScreen(
             // =================================================================
             // 4. Center Crosshair Aiming Pin (LocationSpoofer Style)
             // =================================================================
-            val crosshairAlpha by animateFloatAsState(
-                targetValue = crosshairAlphaForDrawer(
-                    containerHeightPx = mapBoxHeightPx,
-                    panelHeightPx = bottomPanelHeightPx,
-                    fadeBandPx = with(density) { CROSSHAIR_FADE_BAND.roundToPx() }
-                ),
-                animationSpec = tween(durationMillis = 120),
-                label = "crosshairDrawerCoverage"
-            )
+            val fadeBand = with(density) { CROSSHAIR_FADE_BAND.roundToPx() }
             AnimatedVisibility(
                 visible = activeMapTab == MapTab.LOCATION || (activeMapTab == MapTab.ROUTE && routeStage == RouteStage.SELECTING),
                 modifier = Modifier.align(Alignment.Center)
@@ -1523,7 +1494,9 @@ fun MapScreen(
                                 y = -PIN_TIP_BELOW_BLOCK_CENTER.roundToPx()
                             )
                         }
-                        .graphicsLayer { alpha = crosshairAlpha }
+                        .graphicsLayer {
+                            alpha = crosshairAlphaForDrawer(mapBoxHeightPx, bottomPanelHeightPx, fadeBand)
+                        }
                 )
             }
 

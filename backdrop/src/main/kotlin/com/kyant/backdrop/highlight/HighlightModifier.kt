@@ -1,6 +1,7 @@
 package com.kyant.backdrop.highlight
 
 import androidx.compose.ui.Modifier
+import com.kyant.backdrop.canDrawLayers
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.PaintingStyle
@@ -20,6 +21,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.fastCoerceAtMost
 import com.kyant.backdrop.RuntimeShaderCacheImpl
+import com.kyant.backdrop.internal.DecorationCache
 import com.kyant.backdrop.internal.ShapeProvider
 import com.kyant.backdrop.internal.blur
 import com.kyant.backdrop.internal.clipOutline
@@ -74,6 +76,7 @@ internal class HighlightNode(
 
     private var highlightLayer: GraphicsLayer? = null
 
+    private val cache = DecorationCache<Highlight>()
     private val paint =
         Paint().apply {
             style = PaintingStyle.Stroke
@@ -82,9 +85,8 @@ internal class HighlightNode(
 
     private val runtimeShaderCache = RuntimeShaderCacheImpl()
 
-    private var prevStyle: HighlightStyle? = null
-
     override fun ContentDrawScope.draw() {
+        if (!canDrawLayers) return drawContent()
         val highlight = highlight()
         if (highlight == null || highlight.width.value <= 0f) {
             return drawContent()
@@ -112,17 +114,19 @@ internal class HighlightNode(
                     null
                 }
 
-            configurePaint(highlight)
+            if (cache.needsRecording(highlight, outline, size, density.density, layoutDirection)) {
+                configurePaint(highlight)
 
-            highlightLayer.alpha = highlight.alpha
-            highlightLayer.blendMode = highlight.style.blendMode
-            highlightLayer.record(safeSize) {
-                translate(1f, 1f) {
-                    val canvas = drawContext.canvas
-                    canvas.save()
-                    canvas.clipOutline(outline, clipPath)
-                    canvas.drawOutline(outline, paint)
-                    canvas.restore()
+                highlightLayer.alpha = highlight.alpha
+                highlightLayer.blendMode = highlight.style.blendMode
+                highlightLayer.record(safeSize) {
+                    translate(1f, 1f) {
+                        val canvas = drawContext.canvas
+                        canvas.save()
+                        canvas.clipOutline(outline, clipPath)
+                        canvas.drawOutline(outline, paint)
+                        canvas.restore()
+                    }
                 }
             }
 
@@ -138,6 +142,7 @@ internal class HighlightNode(
     }
 
     override fun onDetach() {
+        cache.clear()
         val graphicsContext = requireGraphicsContext()
         highlightLayer?.let { layer ->
             graphicsContext.releaseGraphicsLayer(layer)
@@ -145,7 +150,6 @@ internal class HighlightNode(
         }
         clipPath = null
         runtimeShaderCache.clear()
-        prevStyle = null
     }
 
     private fun DrawScope.configurePaint(highlight: Highlight) {

@@ -184,7 +184,7 @@ fun SearchLocationDialog(
             isLiquidGlass = isLiquidGlass,
             shape = AppShapes.sheet,
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            elevation = if (isLiquidGlass) 22.dp else 8.dp
+            elevation = 8.dp
         ) {
             GlassDialogWindowEffect(isLiquidGlass)
             Column(
@@ -448,7 +448,7 @@ fun RoadRouteDialog(
             isLiquidGlass = isLiquidGlass,
             shape = AppShapes.sheet,
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            elevation = if (isLiquidGlass) 22.dp else 8.dp
+            elevation = 8.dp
         ) {
             GlassDialogWindowEffect(isLiquidGlass)
             Column(

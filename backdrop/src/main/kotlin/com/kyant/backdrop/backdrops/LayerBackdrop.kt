@@ -39,6 +39,10 @@ class LayerBackdrop internal constructor(
     internal val onDraw: ContentDrawScope.() -> Unit
 ) : Backdrop {
 
+    // A custom draw block can intentionally export different content.
+    internal val canReplayContent: Boolean
+        get() = onDraw === DefaultOnDraw && captureHeightFraction == 1f
+
     override val isCoordinatesDependent: Boolean = true
 
     internal var layerCoordinates: LayoutCoordinates? by mutableStateOf(null)

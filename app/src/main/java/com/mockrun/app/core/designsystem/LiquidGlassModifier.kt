@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -118,6 +119,7 @@ fun Modifier.liquidGlass(
 
     val effectiveBlur = blurRadius.coerceAtLeast(1.dp)
     val effectiveTintAlpha = tintAlpha ?: if (dark) 0.32f else 0.38f
+    val detailed by AppAppearancePreferences.detailedGlass
     val effects: BackdropEffectScope.() -> Unit = remember(
         effectiveBlur,
         refractionHeight,
@@ -143,51 +145,49 @@ fun Modifier.liquidGlass(
             }
         }
     }
-    val highlight: () -> Highlight = remember(dark) {
-        {
-            Highlight.Default.copy(
-                width = if (dark) 0.58.dp else 0.66.dp,
-                blurRadius = 0.32.dp,
-                alpha = if (dark) 0.68f else 0.82f
-            )
-        }
+    // Keep the immutable decoration styles and ShapeProvider across
+    // recompositions. Only the live backdrop and transforms vary per frame.
+    val highlight = remember(dark) {
+        Highlight.Default.copy(
+            width = if (dark) 0.58.dp else 0.66.dp,
+            blurRadius = 0.32.dp,
+            alpha = if (dark) 0.68f else 0.82f
+        )
     }
-    val shadow: () -> Shadow = remember(dark) {
-        {
-            Shadow(
-                radius = if (dark) 14.dp else 12.dp,
-                color = Color.Black.copy(alpha = if (dark) 0.30f else 0.13f)
-            )
-        }
+    val shadow = remember(dark) {
+        Shadow(
+            radius = if (dark) 14.dp else 12.dp,
+            color = Color.Black.copy(alpha = if (dark) 0.30f else 0.13f)
+        )
     }
-    val innerShadow: () -> InnerShadow = remember(dark) {
-        {
-            InnerShadow(
-                radius = 1.dp,
-                offset = androidx.compose.ui.unit.DpOffset(0.dp, 0.5.dp),
-                color = Color.Black.copy(alpha = if (dark) 0.28f else 0.12f),
-                alpha = 0.28f
-            )
-        }
+    val innerShadow = remember(dark) {
+        InnerShadow(
+            radius = 1.dp,
+            offset = androidx.compose.ui.unit.DpOffset(0.dp, 0.5.dp),
+            color = Color.Black.copy(alpha = if (dark) 0.28f else 0.12f),
+            alpha = 0.28f
+        )
     }
     val surfaceTint = resolvedContainer.copy(alpha = effectiveTintAlpha)
     val opticalAccent = scheme.primary.copy(alpha = if (dark) 0.035f else 0.025f)
 
-    this
-        .drawBackdrop(
+    val glass = remember(detailed, resolvedBackdrop, shape, effects, layerBlock, dark, surfaceTint, opticalAccent) {
+        Modifier.drawBackdrop(
             backdrop = resolvedBackdrop,
             shape = { shape },
             effects = effects,
-            samplingScale = LiquidGlassDefaults.BackdropSamplingScale,
-            highlight = highlight,
-            shadow = shadow,
-            innerShadow = innerShadow,
+            samplingScale = if (detailed) LiquidGlassDefaults.BackdropSamplingScale else 0.35f,
+            highlight = { highlight },
+            shadow = { shadow },
+            innerShadow = if (detailed) ({ innerShadow }) else null,
             layerBlock = layerBlock,
             onDrawSurface = {
                 drawRect(surfaceTint)
                 drawRect(opticalAccent)
             }
         )
+    }
+    this.then(glass)
         .border(
             width = borderWidth.coerceAtMost(0.66.dp),
             color = Color.White.copy(alpha = if (dark) 0.14f else 0.24f),

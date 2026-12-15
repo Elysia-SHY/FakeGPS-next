@@ -129,7 +129,7 @@ fun AppPickerBottomSheet(
             isLiquidGlass = isLiquidGlass,
             shape = AppShapes.sheet,
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            elevation = if (isLiquidGlass) 22.dp else 8.dp
+            elevation = 8.dp
         ) {
             GlassDialogWindowEffect(isLiquidGlass)
             Column(

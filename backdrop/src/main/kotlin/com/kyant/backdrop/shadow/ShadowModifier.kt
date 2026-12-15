@@ -1,6 +1,7 @@
 package com.kyant.backdrop.shadow
 
 import androidx.compose.ui.Modifier
+import com.kyant.backdrop.canDrawLayers
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawOutline
@@ -17,6 +18,7 @@ import androidx.compose.ui.node.requireGraphicsContext
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import com.kyant.backdrop.internal.DecorationCache
 import com.kyant.backdrop.internal.ShapeProvider
 import com.kyant.backdrop.internal.blur
 import kotlin.math.ceil
@@ -68,9 +70,11 @@ internal class ShadowNode(
 
     private var shadowLayer: GraphicsLayer? = null
 
+    private val cache = DecorationCache<Shadow>()
     private val paint = Paint()
 
     override fun ContentDrawScope.draw() {
+        if (!canDrawLayers) return drawContent()
         val shadow = shadow() ?: return drawContent()
 
         val shadowLayer = shadowLayer
@@ -88,17 +92,19 @@ internal class ShadowNode(
             )
             val outline = shapeProvider.shape.createOutline(size, layoutDirection, density)
 
-            configurePaint(shadow)
+            if (cache.needsRecording(shadow, outline, size, density.density, layoutDirection)) {
+                configurePaint(shadow)
 
-            shadowLayer.alpha = shadow.alpha
-            shadowLayer.blendMode = shadow.blendMode
-            shadowLayer.record(shadowSize) {
-                translate(radius * 2f + offsetX, radius * 2f + offsetY) {
-                    val canvas = drawContext.canvas
-                    canvas.drawOutline(outline, paint)
-                    canvas.translate(-offsetX, -offsetY)
-                    canvas.drawOutline(outline, ShadowMaskPaint)
-                    canvas.translate(offsetX, offsetY)
+                shadowLayer.alpha = shadow.alpha
+                shadowLayer.blendMode = shadow.blendMode
+                shadowLayer.record(shadowSize) {
+                    translate(radius * 2f + offsetX, radius * 2f + offsetY) {
+                        val canvas = drawContext.canvas
+                        canvas.drawOutline(outline, paint)
+                        canvas.translate(-offsetX, -offsetY)
+                        canvas.drawOutline(outline, ShadowMaskPaint)
+                        canvas.translate(offsetX, offsetY)
+                    }
                 }
             }
 
@@ -119,6 +125,7 @@ internal class ShadowNode(
     }
 
     override fun onDetach() {
+        cache.clear()
         val graphicsContext = requireGraphicsContext()
         shadowLayer?.let { layer ->
             graphicsContext.releaseGraphicsLayer(layer)

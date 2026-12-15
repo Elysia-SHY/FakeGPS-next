@@ -28,7 +28,7 @@ object BottomBarMetrics {
     val barVerticalMargin: Dp = 8.dp
 
     /** 栏体左右外距（AndroidFloatingBottomBar.kt:63） */
-    val barHorizontalMargin: Dp = 14.dp
+    val barHorizontalMargin: Dp = 16.dp
 
     /** 栏体宽度上限（AndroidFloatingBottomBar.kt:64） */
     val barMaxWidth: Dp = 480.dp
@@ -56,7 +56,7 @@ object ScreenInsets {
 
     /**
      * 浮空底栏占用的总高度
-     * = 系统导航栏 + 栏体 72dp + 上下外距 12dp
+     * = 系统导航栏 + 栏体 72dp + 上下外距 16dp
      */
     val bottomBarHeight: Dp
         @Composable

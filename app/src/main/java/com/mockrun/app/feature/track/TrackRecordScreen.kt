@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -58,8 +58,8 @@ fun TrackRecordScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxHeight()
+                .widthIn(max = 680.dp)
                 .fillMaxWidth()
-                .widthIn(max = 720.dp)
                 .statusBarsPadding()
         ) {
             Row(
@@ -70,10 +70,10 @@ fun TrackRecordScreen(
             ) {
                 IconButton(onClick = onClose) {
                     Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
+                        Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                         contentDescription = "返回",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp)
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(32.dp)
                     )
                 }
                 Spacer(Modifier.width(4.dp))
@@ -88,8 +88,7 @@ fun TrackRecordScreen(
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                // 底部导航是 AppNavigation 画的浮层，会压住内容；留出安全距离（横屏同样有效）
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = ScreenInsets.bottomInset(includeBottomBar = false)),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {

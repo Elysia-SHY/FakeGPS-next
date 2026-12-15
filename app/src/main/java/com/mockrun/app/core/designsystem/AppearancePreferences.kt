@@ -15,6 +15,11 @@ object AppAppearancePreferences {
     const val KEY_LIQUID_GLASS_ENABLED = "is_liquid_glass_enabled"
     const val KEY_ACCENT_COLOR = "accent_color_argb"
 
+    private const val KEY_FOLLOW_POWER_SAVER = "glass_follow_power_saver"
+
+    private const val KEY_DETAILED = "glass_detailed"
+    val detailedGlass = mutableStateOf(false)
+    val followPowerSaver = mutableStateOf(false)
     val liquidGlassEnabled = mutableStateOf(false)
     val dynamicColorEnabled = mutableStateOf(false)
     val accentColorArgb = mutableStateOf<Int?>(null)
@@ -26,6 +31,8 @@ object AppAppearancePreferences {
         val preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val requested = preferences.getBoolean(KEY_LIQUID_GLASS_ENABLED, true)
         liquidGlassEnabled.value = requested && supportsLiquidGlass
+        detailedGlass.value = preferences.getBoolean(KEY_DETAILED, false)
+        followPowerSaver.value = preferences.getBoolean(KEY_FOLLOW_POWER_SAVER, false)
         dynamicColorEnabled.value = false
         accentColorArgb.value = if (preferences.contains(KEY_ACCENT_COLOR)) {
             preferences.getInt(KEY_ACCENT_COLOR, 0)
@@ -41,6 +48,20 @@ object AppAppearancePreferences {
             .putBoolean(KEY_LIQUID_GLASS_ENABLED, effectiveValue)
             .apply()
         liquidGlassEnabled.value = effectiveValue
+    }
+
+    fun setDetailedGlass(context: Context, detailed: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_DETAILED, detailed).apply()
+        detailedGlass.value = detailed
+    }
+
+    fun setFollowPowerSaver(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_FOLLOW_POWER_SAVER, enabled)
+            .apply()
+        followPowerSaver.value = enabled
     }
 
     fun setAccentColor(context: Context, argb: Int?) {

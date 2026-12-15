@@ -24,6 +24,7 @@ import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.ObserverModifierNode
+import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.node.requireGraphicsContext
 import androidx.compose.ui.platform.InspectorInfo
@@ -180,6 +181,9 @@ private class DrawBackdropElement(
     }
 
     override fun update(node: DrawBackdropNode) {
+        val effectsChanged = node.effects != effects ||
+            node.shapeProvider.shapeBlock != shapeProvider.shapeBlock ||
+            node.samplingScale != samplingScale
         node.backdrop = backdrop
         node.shapeProvider = shapeProvider
         node.effects = effects
@@ -193,7 +197,7 @@ private class DrawBackdropElement(
         node.onDrawBackdrop = onDrawBackdrop
         node.onDrawSurface = onDrawSurface
         node.onDrawFront = onDrawFront
-        node.invalidateDrawCache()
+        if (effectsChanged) node.invalidateDrawCache()
     }
 
     override fun InspectorInfo.inspectableProperties() {
@@ -262,6 +266,7 @@ private class DrawBackdropNode(
             override val shape: Shape get() = shapeProvider.innerShape
         }
 
+    private var effectsDirty = true
     private var graphicsLayer: GraphicsLayer? = null
 
     private val layoutLayerBlock: GraphicsLayerScope.() -> Unit = {
@@ -343,8 +348,19 @@ private class DrawBackdropNode(
     }
 
     override fun ContentDrawScope.draw() {
-        if (effectScope.update(this)) {
-            updateEffects()
+        if (!canDrawLayers) {
+            onDrawBehind?.invoke(this)
+            onDrawSurface?.invoke(this)
+            drawContent()
+            onDrawFront?.invoke(this)
+            return
+        }
+
+        // Coalesce changes and wait for a measured size before allocating
+        // the effect chain. The observer also tracks animated lens inputs.
+        if (effectScope.update(this) || effectsDirty) {
+            effectsDirty = false
+            observeReads { updateEffects() }
         }
 
         onDrawBehind?.invoke(this)
@@ -381,11 +397,8 @@ private class DrawBackdropNode(
     }
 
     fun invalidateDrawCache() {
-        observeEffects()
-    }
-
-    private fun observeEffects() {
-        observeReads { updateEffects() }
+        effectsDirty = true
+        invalidateDraw()
     }
 
     private fun updateEffects() {
@@ -403,7 +416,7 @@ private class DrawBackdropNode(
         val graphicsContext = requireGraphicsContext()
         graphicsLayer = graphicsContext.createGraphicsLayer()
 
-        observeEffects()
+        effectsDirty = true
     }
 
     override fun onDetach() {

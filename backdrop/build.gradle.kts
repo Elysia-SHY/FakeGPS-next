@@ -8,6 +8,8 @@ android {
     namespace = "com.kyant.backdrop"
     compileSdk = 34
 
+    testOptions { unitTests.isIncludeAndroidResources = true }
+
     defaultConfig {
         minSdk = 29
         consumerProguardFiles("consumer-rules.pro")
@@ -29,6 +31,9 @@ android {
 }
 
 dependencies {
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.activity.compose)
     val composeBom = platform(libs.androidx.compose.bom)
     implementation(composeBom)
     implementation(libs.androidx.compose.foundation)

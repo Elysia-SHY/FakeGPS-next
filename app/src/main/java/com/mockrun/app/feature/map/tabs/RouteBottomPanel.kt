@@ -34,10 +34,8 @@ import com.mockrun.app.domain.model.SimulationStatus
 import com.mockrun.app.domain.model.WayPoint
 import com.mockrun.app.core.location.SearchResultItem
 import com.mockrun.app.core.designsystem.AppShapes
-import com.mockrun.app.core.designsystem.LocalLiquidGlassEnabled
-import com.mockrun.app.core.designsystem.liquidGlass
 import com.mockrun.app.core.designsystem.minTouchTarget
-import com.mockrun.app.feature.map.MapSearchField
+import com.mockrun.app.core.designsystem.AtlasSearchField
 import com.mockrun.app.feature.map.MapSearchState
 import com.mockrun.app.feature.map.MapDrawerStage
 import com.mockrun.app.feature.map.ThreeStageMapDrawer
@@ -48,163 +46,14 @@ enum class RouteStage {
     RUNNING
 }
 
-/**
- * 巡航流程的三个阶段标识。
- *
- * 纯展示、不可点击（因此不受 48dp 触区约束）。当前阶段用蓝色底 + 白字，
- * 其余用三级文字色 —— 每一段都带文字，不靠颜色单独区分状态。
- */
 @Composable
-private fun RouteStageIndicator(
-    stage: RouteStage,
-    modifier: Modifier = Modifier
-) {
-    val steps = listOf(
-        RouteStage.SELECTING to "选点",
-        RouteStage.READY to "就绪",
-        RouteStage.RUNNING to "巡航"
-    )
-    val currentIndex = steps.indexOfFirst { it.first == stage }
-    Row(
-        modifier = modifier
-            .semantics {
-                contentDescription = "路线阶段：${steps[currentIndex.coerceAtLeast(0)].second}"
-            },
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        steps.forEachIndexed { index, (_, label) ->
-            val isCurrent = index == currentIndex
-            val isReached = index <= currentIndex
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                isCurrent -> MaterialTheme.colorScheme.primary
-                                isReached -> MaterialTheme.colorScheme.primaryContainer
-                                else -> MaterialTheme.colorScheme.surfaceContainerHighest
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "${index + 1}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = when {
-                            isCurrent -> MaterialTheme.colorScheme.onPrimary
-                            isReached -> MaterialTheme.colorScheme.onPrimaryContainer
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isReached) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (index != steps.lastIndex) {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 11.dp)
-                        .width(26.dp)
-                        .height(2.dp)
-                        .background(
-                            if (index < currentIndex) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.68f)
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            }
-                        )
-                )
-            }
-        }
+private fun RouteStageIndicator(stage: RouteStage, modifier: Modifier = Modifier) {
+    val title = when (stage) {
+        RouteStage.SELECTING -> "规划路线"
+        RouteStage.READY -> "路线就绪"
+        RouteStage.RUNNING -> "路线巡航"
     }
-}
-
-/** One-line stage strip used by the half-expanded map-selection view. */
-@Composable
-private fun CompactRouteStageIndicator(
-    stage: RouteStage,
-    modifier: Modifier = Modifier
-) {
-    val steps = listOf(
-        RouteStage.SELECTING to "选点",
-        RouteStage.READY to "就绪",
-        RouteStage.RUNNING to "巡航"
-    )
-    val currentIndex = steps.indexOfFirst { it.first == stage }.coerceAtLeast(0)
-    Row(
-        modifier = modifier.semantics {
-            contentDescription = "路线阶段：${steps[currentIndex].second}"
-        },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        steps.forEachIndexed { index, (_, label) ->
-            val isCurrent = index == currentIndex
-            val isReached = index <= currentIndex
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clip(AppShapes.pill)
-                    .background(
-                        when {
-                            isCurrent -> MaterialTheme.colorScheme.primary
-                            isReached -> MaterialTheme.colorScheme.primaryContainer
-                            else -> Color.Transparent
-                        }
-                    )
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = "${index + 1}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = when {
-                        isCurrent -> MaterialTheme.colorScheme.onPrimary
-                        isReached -> MaterialTheme.colorScheme.onPrimaryContainer
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                    color = when {
-                        isCurrent -> MaterialTheme.colorScheme.onPrimary
-                        isReached -> MaterialTheme.colorScheme.onPrimaryContainer
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1
-                )
-            }
-            if (index != steps.lastIndex) {
-                Box(
-                    modifier = Modifier
-                        .width(12.dp)
-                        .height(1.dp)
-                        .background(MaterialTheme.colorScheme.outlineVariant)
-                )
-            }
-        }
-    }
+    Text(title, modifier, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
 }
 
 /**
@@ -246,97 +95,38 @@ private fun RouteMetric(
 }
 
 @Composable
-private fun WaypointWorkspace(
-    waypoints: List<WayPoint>,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = AppShapes.panel,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface
-    ) {
-        if (waypoints.isEmpty()) {
-            Row(
-                modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    Icons.Default.AddLocationAlt,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(19.dp)
-                )
-                Text(
-                    text = "点击地图放置起点，或从上方搜索地点",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 13.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                WaypointEndpoint(
-                    label = "起点",
-                    waypoint = waypoints.first(),
-                    modifier = Modifier.weight(1f)
-                )
-                Box(
-                    modifier = Modifier
-                        .width(28.dp)
-                        .height(1.dp)
-                        .background(MaterialTheme.colorScheme.outlineVariant)
-                )
-                WaypointEndpoint(
-                    label = if (waypoints.size == 1) "等待终点" else "当前终点",
-                    waypoint = waypoints.last(),
-                    modifier = Modifier.weight(1f)
-                )
-                if (waypoints.size > 2) {
-                    Spacer(Modifier.width(8.dp))
-                    Surface(
-                        shape = AppShapes.pill,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    ) {
-                        Text(
-                            text = "+${waypoints.size - 2}",
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-            }
+internal fun WaypointWorkspace(waypoints: List<WayPoint>, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier.fillMaxWidth().clip(AppShapes.panel)
+        .background(colors.onSurface.copy(alpha = 0.055f)).padding(horizontal = 12.dp)) {
+        WaypointEndpoint("起点", waypoints.firstOrNull(), "搜索或点选地图")
+        HorizontalDivider(Modifier.padding(start = 24.dp), thickness = 0.5.dp, color = colors.outlineVariant)
+        WaypointEndpoint("终点", waypoints.lastOrNull()?.takeIf { waypoints.size >= 2 }, "选择终点")
+        if (waypoints.size > 2) {
+            Text("途经 ${waypoints.size - 2} 个航点", Modifier.padding(start = 24.dp, bottom = 10.dp),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
-        }
+    }
 }
 
 @Composable
-private fun WaypointEndpoint(
-    label: String,
-    waypoint: WayPoint,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = "${"%.4f".format(waypoint.latitude)}, ${"%.4f".format(waypoint.longitude)}",
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+private fun WaypointEndpoint(label: String, point: WayPoint?, hint: String) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().heightIn(min = 42.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (label == "起点") Icons.Default.RadioButtonChecked else Icons.Default.Place,
+            null, Modifier.size(16.dp), tint = if (point == null) colors.outline else colors.primary)
+        Spacer(Modifier.width(8.dp))
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+        Spacer(Modifier.width(14.dp))
+        if (point == null) {
+            Text(hint, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        } else {
+            val coordinates = remember(point.latitude, point.longitude) {
+                java.lang.String.format(java.util.Locale.US, "%.5f, %.5f", point.latitude, point.longitude)
+            }
+            Text(coordinates, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = colors.onSurface)
+        }
     }
 }
 
@@ -354,8 +144,8 @@ private fun RouteSelectionActions(
             modifier = buttonModifier.height(48.dp),
             shape = AppShapes.button,
             colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
+                containerColor = if (waypointCount < 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = if (waypointCount < 2) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
             )
         ) {
             Icon(Icons.Default.AddLocation, null, modifier = Modifier.size(18.dp))
@@ -549,12 +339,12 @@ private fun CompactUndoChip(
         modifier = modifier.heightIn(min = 32.dp),
         shape = AppShapes.pill,
         color = if (enabled) {
-            MaterialTheme.colorScheme.primaryContainer
+            MaterialTheme.colorScheme.surfaceContainerHigh
         } else {
             MaterialTheme.colorScheme.surfaceVariant
         },
         contentColor = if (enabled) {
-            MaterialTheme.colorScheme.onPrimaryContainer
+            MaterialTheme.colorScheme.onSurface
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
         }
@@ -619,7 +409,7 @@ private fun RouteCompactDrawerSummary(
     onOpenConfig: (() -> Unit)? = null
 ) {
     val title = when (stage) {
-        RouteStage.SELECTING -> if (waypoints.isEmpty()) "尚未添加航点" else "${waypoints.size} 个航点"
+        RouteStage.SELECTING -> if (waypoints.isEmpty()) "规划路线" else "${waypoints.size} 个航点"
         RouteStage.READY -> "路线已就绪"
         RouteStage.RUNNING -> if (isPaused) "巡航已暂停" else "巡航中"
     }
@@ -629,7 +419,7 @@ private fun RouteCompactDrawerSummary(
             waypoints.size == 1 -> "已选起点 · 再加一个终点"
             else -> "起点与终点已选"
         }
-        RouteStage.READY -> "可直接开始模拟 · 上拉微调参数"
+        RouteStage.READY -> "上拉调整参数"
         RouteStage.RUNNING -> "${(simState.progressPercent.coerceIn(0f, 1f) * 100).toInt()}% · " +
             "${"%.2f".format(simState.distanceTraveledMeters / 1000.0)} km"
     }
@@ -702,6 +492,10 @@ private fun RouteCompactDrawerSummary(
                     }
                     Button(
                         onClick = onAddWaypoint,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (waypoints.size < 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = if (waypoints.size < 2) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
+                        ),
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp),
@@ -928,7 +722,6 @@ fun RouteBottomPanel(
     onStopSimulation: () -> Unit
 ) {
     val isPaused = simState.status is SimulationStatus.Paused
-    val isLiquidGlass = LocalLiquidGlassEnabled.current
     val configuration = LocalConfiguration.current
     val stackActions = configuration.fontScale >= 1.3f || configuration.screenWidthDp < 380
     // The first screen is directly actionable: search, add-point and finish-planning stay visible
@@ -960,8 +753,8 @@ fun RouteBottomPanel(
                         MapDrawerStage.EXPANDED -> 8.dp
                     },
                     bottom = when (anchorStage) {
-                        MapDrawerStage.COLLAPSED -> 4.dp
-                        MapDrawerStage.HALF_EXPANDED -> 8.dp
+                        MapDrawerStage.COLLAPSED -> 12.dp
+                        MapDrawerStage.HALF_EXPANDED -> 14.dp
                         MapDrawerStage.EXPANDED -> 16.dp
                     }
                 ),
@@ -995,10 +788,10 @@ fun RouteBottomPanel(
         // =====================================================================
         if (stage == RouteStage.SELECTING && anchorStage != MapDrawerStage.COLLAPSED) {
             Box(modifier = Modifier.fillMaxWidth()) {
-                MapSearchField(
+                AtlasSearchField(
                     value = searchQuery,
                     onValueChange = onSearchQueryChange,
-                    placeholder = "搜索航点 / 地名 / 道路",
+                    placeholder = "搜索地点或道路",
                     onClear = onClearSearch,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1109,24 +902,17 @@ fun RouteBottomPanel(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CompactRouteStageIndicator(stage = stage, modifier = Modifier.weight(1f))
+                    RouteStageIndicator(stage = stage, modifier = Modifier.weight(1f))
                     // 第二档（半展开态）同样直接露出紧凑「撤回」，不必拉到第三档。
                     CompactUndoChip(
                         enabled = waypoints.isNotEmpty(),
                         onUndo = onUndoWaypoint
                     )
-                    Surface(
-                        shape = AppShapes.pill,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    ) {
-                        Text(
-                            text = "${waypoints.size} 个航点",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
+                    Text(
+                        text = "${waypoints.size} 个航点",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 WaypointWorkspace(waypoints = waypoints)
                 RouteSelectionActions(
@@ -1159,12 +945,8 @@ fun RouteBottomPanel(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .liquidGlass(
-                    isLiquidGlass = isLiquidGlass,
-                    shape = AppShapes.card,
-                    elevation = if (isLiquidGlass) 16.dp else 6.dp,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                )
+                .clip(AppShapes.card)
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.82f))
         ) {
             Box(modifier = Modifier.padding(14.dp)) {
                 when (stage) {
@@ -1204,7 +986,7 @@ fun RouteBottomPanel(
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(48.dp),
-                                        shape = MaterialTheme.shapes.large,
+                                        shape = AppShapes.button,
                                         contentPadding = PaddingValues(horizontal = 8.dp)
                                     ) {
                                         Icon(Icons.AutoMirrored.Filled.Undo, null, modifier = Modifier.size(16.dp))
@@ -1216,7 +998,7 @@ fun RouteBottomPanel(
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(48.dp),
-                                        shape = MaterialTheme.shapes.large,
+                                        shape = AppShapes.button,
                                         contentPadding = PaddingValues(horizontal = 8.dp)
                                     ) {
                                         Icon(
@@ -1251,9 +1033,9 @@ fun RouteBottomPanel(
                             if (waypoints.size < 2) {
                                 Text(
                                     text = if (waypoints.isEmpty()) {
-                                        "「完成规划」需要至少 2 个航点：先在地图上点选起点，再加一个终点"
+                                        "选择起点和终点后即可完成规划"
                                     } else {
-                                        "还差 ${2 - waypoints.size} 个航点才能完成规划（至少需要 2 个）"
+                                        "再选一个终点即可完成规划"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = AppSemanticColors.current.warning
@@ -1281,7 +1063,7 @@ fun RouteBottomPanel(
                                     FilledTonalButton(
                                         onClick = onOpenConfig,
                                         modifier = Modifier.height(48.dp),
-                                        shape = MaterialTheme.shapes.large,
+                                        shape = AppShapes.button,
                                         contentPadding = PaddingValues(horizontal = 12.dp)
                                     ) {
                                         Icon(Icons.Default.Tune, null, modifier = Modifier.size(16.dp))
@@ -1508,7 +1290,7 @@ fun RouteBottomPanel(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp),
-                                    shape = MaterialTheme.shapes.large,
+                                    shape = AppShapes.button,
                                     contentPadding = PaddingValues(horizontal = 4.dp)
                                 ) {
                                     Icon(Icons.Default.Tune, null, modifier = Modifier.size(16.dp))
@@ -1523,7 +1305,7 @@ fun RouteBottomPanel(
                                     modifier = Modifier
                                         .weight(1.1f)
                                         .height(48.dp),
-                                    shape = MaterialTheme.shapes.large,
+                                    shape = AppShapes.button,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (isPaused) {
                                             AppSemanticColors.current.success
@@ -1555,7 +1337,7 @@ fun RouteBottomPanel(
                                     modifier = Modifier
                                         .weight(1.2f)
                                         .height(48.dp),
-                                    shape = MaterialTheme.shapes.large,
+                                    shape = AppShapes.button,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.error,
                                         contentColor = MaterialTheme.colorScheme.onError

@@ -1,6 +1,5 @@
 package com.mockrun.app.feature.map.tabs
 import androidx.compose.material3.MaterialTheme
-import com.mockrun.app.core.designsystem.AppSemanticColors
 import androidx.compose.ui.text.font.FontFamily
 
 import android.content.ClipData
@@ -9,8 +8,6 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,10 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -35,12 +29,10 @@ import com.mockrun.app.domain.model.Route
 import com.mockrun.app.core.location.SearchResultItem
 import com.mockrun.app.core.designsystem.AppShapes
 import com.mockrun.app.core.designsystem.minTouchTarget
-import com.mockrun.app.feature.map.MapSearchField
+import com.mockrun.app.core.designsystem.AtlasSearchField
 import com.mockrun.app.feature.map.MapSearchState
 import com.mockrun.app.feature.map.MapDrawerStage
 import com.mockrun.app.feature.map.ThreeStageMapDrawer
-import com.mockrun.app.util.Diag
-import com.mockrun.app.util.logFailure
 
 @Composable
 fun LocationControlPanel(
@@ -79,10 +71,14 @@ fun LocationControlPanel(
         }
     }
 
-    // 长地址可达性：折叠时 2 行 + 省略号，点击整行切换展开/收起；
-    // 同时把完整地址写进语义描述，读屏用户无需展开即可听到全文。
-    val fullAddress = address.ifBlank { "已选定目标坐标" }
-    var addressExpanded by remember(fullAddress) { mutableStateOf(false) }
+    val fullAddress = address.ifBlank { "地图选定点" }
+    val position: @Composable () -> Unit = {
+        LocationSummary(fullAddress, latitude, longitude, onResetRealLocation, onSaveLocation) {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText("Coordinates", "$latitude, $longitude"))
+            Toast.makeText(context, "已复制经纬度坐标", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     ThreeStageMapDrawer(
         modifier = modifier,
@@ -99,7 +95,7 @@ fun LocationControlPanel(
                     start = 14.dp,
                     end = 14.dp,
                     top = if (drawerStage == MapDrawerStage.COLLAPSED) 0.dp else 8.dp,
-                    bottom = if (drawerStage == MapDrawerStage.COLLAPSED) 4.dp else 14.dp
+                    bottom = if (drawerStage == MapDrawerStage.COLLAPSED) 12.dp else 14.dp
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(
@@ -109,19 +105,14 @@ fun LocationControlPanel(
 
             // 2. Master Action & Search Rows
             if (activeRule != null) {
-                val defaultRuleColor = MaterialTheme.colorScheme.primary
-                val activeRuleColor = remember(activeRule.colorHex, defaultRuleColor) {
-                    runCatching { Color(android.graphics.Color.parseColor(activeRule.colorHex)) }
-                        .logFailure("LocationControlPanel", "parse rule color", Diag.Level.DEBUG)
-                        .getOrDefault(defaultRuleColor)
-                }
+                val activeRuleColor = MaterialTheme.colorScheme.primary
 
                 // A. Search Box (Full Width)
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    MapSearchField(
+                    AtlasSearchField(
                         value = searchQuery,
                         onValueChange = onSearchQueryChange,
-                        placeholder = "搜索【${activeRule.appName}】分流地点",
+                        placeholder = "为 ${activeRule.appName} 搜索地点",
                         onClear = onClearSearch,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -134,7 +125,7 @@ fun LocationControlPanel(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
-                        shape = MaterialTheme.shapes.large,
+                        shape = AppShapes.button,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
@@ -155,20 +146,11 @@ fun LocationControlPanel(
                         )
                     }
                 } else {
-                    // B. App Diversion Status Card with Inline Switch
+                    if (searchQuery.isBlank()) position()
                     Surface(
                     shape = AppShapes.card,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = MaterialTheme.colorScheme.onSurface,
-                    tonalElevation = 2.dp,
-                    border = BorderStroke(
-                        1.dp,
-                        if (activeRule.isEnabled) {
-                            activeRuleColor.copy(alpha = 0.6f)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant
-                        }
-                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -257,7 +239,7 @@ fun LocationControlPanel(
                         modifier = Modifier
                             .weight(1f)
                             .height(52.dp),
-                        shape = MaterialTheme.shapes.large,
+                        shape = AppShapes.button,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
@@ -288,7 +270,7 @@ fun LocationControlPanel(
                         onClick = { onClearActiveTarget?.invoke() },
                         modifier = Modifier
                             .height(52.dp),
-                        shape = MaterialTheme.shapes.large,
+                        shape = AppShapes.button,
                         contentPadding = PaddingValues(horizontal = 14.dp)
                     ) {
                         Text(
@@ -306,14 +288,15 @@ fun LocationControlPanel(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    MapSearchField(
+                    AtlasSearchField(
                         value = searchQuery,
                         onValueChange = onSearchQueryChange,
-                        placeholder = "搜索地点",
+                        placeholder = "搜索地点或地址",
                         onClear = onClearSearch,
                         modifier = Modifier.fillMaxWidth(),
                     )
 
+                    if (drawerStage != MapDrawerStage.COLLAPSED && searchQuery.isBlank()) position()
                     if (isMockActive) {
                         // Dual Capsule when active: [ 移动到此 ] & [ 停止定位 ]
                         Row(
@@ -329,7 +312,7 @@ fun LocationControlPanel(
                                     .weight(1f)
                                     .height(52.dp)
                                     .widthIn(min = 88.dp),
-                                shape = MaterialTheme.shapes.large,
+                                shape = AppShapes.button,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary
@@ -360,10 +343,10 @@ fun LocationControlPanel(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(52.dp),
-                                shape = MaterialTheme.shapes.large,
+                                shape = AppShapes.button,
                                 colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
                                 ),
                                 contentPadding = PaddingValues(horizontal = 10.dp)
                             ) {
@@ -392,7 +375,7 @@ fun LocationControlPanel(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp),
-                            shape = MaterialTheme.shapes.large,
+                            shape = AppShapes.button,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
@@ -431,9 +414,7 @@ fun LocationControlPanel(
                     shape = AppShapes.card,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = MaterialTheme.colorScheme.onSurface,
-                    tonalElevation = 3.dp,
-                    shadowElevation = 4.dp,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    tonalElevation = 0.dp
                 ) {
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth(),
@@ -487,161 +468,7 @@ fun LocationControlPanel(
                 )
             }
 
-            // 4. Coordinates & Address Card (visible in DEFAULT and EXPANDED)
-            AnimatedVisibility(
-                visible = drawerStage != MapDrawerStage.COLLAPSED,
-                enter = fadeIn(tween(180)) + expandVertically(tween(180)),
-                exit = fadeOut(tween(140)) + shrinkVertically(tween(140))
-            ) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = AppShapes.card,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    tonalElevation = 2.dp,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // Address & Coordinates header
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                modifier = Modifier.size(44.dp),
-                                shape = MaterialTheme.shapes.large,
-                                color = if (isMockActive) {
-                                    AppSemanticColors.current.successContainer
-                                } else {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Default.Place,
-                                        contentDescription = null,
-                                        tint = if (isMockActive) {
-                                            AppSemanticColors.current.onSuccessContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        },
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.width(13.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                // 长地址：点击整行展开/收起，且完整值进语义描述
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .minTouchTarget(minHeight = 48.dp)
-                                        .clickable { addressExpanded = !addressExpanded }
-                                        .semantics(mergeDescendants = true) {
-                                            contentDescription = if (addressExpanded) {
-                                                "完整地址：$fullAddress。点击收起"
-                                            } else {
-                                                "地址：$fullAddress。点击展开完整地址"
-                                            }
-                                        },
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    Text(
-                                        text = fullAddress,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = if (addressExpanded) Int.MAX_VALUE else 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Icon(
-                                        imageVector = if (addressExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .padding(top = 3.dp)
-                                            .size(18.dp)
-                                    )
-                                }
-                                Spacer(Modifier.height(5.dp))
-                                Text(
-                                    text = "WGS-84 · ${"%.6f".format(latitude)}, ${"%.6f".format(longitude)}",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        // Action buttons row: 复制坐标 / 真机复位 / 收藏地点
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            // Copy button
-                            OutlinedButton(
-                                onClick = {
-                                    val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cb?.setPrimaryClip(ClipData.newPlainText("Coordinates", "$latitude, $longitude"))
-                                    Toast.makeText(context, "已复制经纬度坐标", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp),
-                                shape = AppShapes.button,
-                                contentPadding = PaddingValues(horizontal = 6.dp)
-                            ) {
-                                Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("复制坐标", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                            }
-
-                            // Reset to real device location button
-                            OutlinedButton(
-                                onClick = onResetRealLocation,
-                                modifier = Modifier
-                                    .weight(1.1f)
-                                    .height(48.dp),
-                                shape = AppShapes.button,
-                                contentPadding = PaddingValues(horizontal = 6.dp)
-                            ) {
-                                Icon(Icons.Default.Refresh, null, modifier = Modifier.size(15.dp), tint = AppSemanticColors.current.warning)
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    "真机复位",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = AppSemanticColors.current.warning,
-                                    maxLines = 1
-                                )
-                            }
-
-                            // Bookmark button —— 明确是「地点」收藏，与路线收藏区分
-                            Button(
-                                onClick = onSaveLocation,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp),
-                                shape = AppShapes.button,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                contentPadding = PaddingValues(horizontal = 6.dp)
-                            ) {
-                                Icon(Icons.Default.BookmarkBorder, null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("收藏地点", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                            }
-                        }
-                    }
-                }
-            }
+            if (drawerStage != MapDrawerStage.COLLAPSED && searchQuery.isNotBlank()) position()
 
             // 5. Saved Drawer (visible only in EXPANDED)
             //    收藏地点（单点）与收藏路线（≥2 航点）分两组展示：
@@ -658,8 +485,7 @@ fun LocationControlPanel(
                     shape = AppShapes.card,
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     contentColor = MaterialTheme.colorScheme.onSurface,
-                    tonalElevation = 2.dp,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    tonalElevation = 0.dp
                 ) {
                     Column(
                         modifier = Modifier
@@ -794,5 +620,43 @@ private fun SavedEntryRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1
         )
+    }
+}
+
+@Composable
+internal fun LocationSummary(
+    address: String, latitude: Double, longitude: Double,
+    onRestore: () -> Unit, onSave: () -> Unit, onCopy: () -> Unit
+) {
+    var expanded by remember(address) { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val coordinates = remember(latitude, longitude) {
+        java.lang.String.format(java.util.Locale.US, "WGS-84 · %.6f, %.6f", latitude, longitude)
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClickLabel = if (expanded) "收起地址" else "展开地址") {
+                expanded = !expanded
+            }.padding(horizontal = 4.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(address, style = MaterialTheme.typography.titleLarge, color = colors.onSurface,
+                    maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
+                Text(coordinates, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = colors.onSurfaceVariant)
+            }
+            Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null,
+                Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onCopy, Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) { Text("复制坐标") }
+            VerticalDivider(Modifier.height(16.dp), color = colors.outlineVariant)
+            TextButton(onRestore, Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) { Text("回到真机") }
+            VerticalDivider(Modifier.height(16.dp), color = colors.outlineVariant)
+            TextButton(onSave, Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) { Text("收藏地点") }
+        }
     }
 }

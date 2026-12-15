@@ -1,16 +1,16 @@
 # FakeGPS-next
 
-> 面向 Android 的虚拟定位与道路巡航仿真工具。界面遵循 Apple Human Interface Guidelines，支持系统框架级 Hook 注入、多应用独立分流、离线运动学仿真与多星座 GNSS 星历合成。
+> 面向 Android 的虚拟定位与道路巡航仿真工具。界面采用 Material Design 3 与液态玻璃材质，支持系统框架级 Hook 注入、多应用独立分流、离线运动学仿真与多星座 GNSS 星历合成。
 
 [![Latest Release](https://img.shields.io/github/v/release/Elysia-SHY/FakeGPS-next?color=007AFF&label=Latest%20Release&style=flat-square)](https://github.com/Elysia-SHY/FakeGPS-next/releases/latest)
 [![Android](https://img.shields.io/badge/Android-10%2B_(API_29%2B)-34C759.svg?style=flat-square)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-AF52DE.svg?style=flat-square)](https://kotlinlang.org)
-[![UI](https://img.shields.io/badge/UI-Jetpack_Compose_%C2%B7_Apple_HIG-FF9500.svg?style=flat-square)](https://developer.apple.com/design/human-interface-guidelines/)
+[![UI](https://img.shields.io/badge/UI-Jetpack_Compose_%C2%B7_Material_3-6750A4.svg?style=flat-square)](https://developer.android.com/develop/ui/compose/design-systems/material3)
 [![Injection](https://img.shields.io/badge/Injection-Root_%2F_No--Root-30B0C7.svg?style=flat-square)](#注入模式-injection-modes)
 [![LSPosed](https://img.shields.io/badge/Hook-LSPosed_System_Server-FF3B30.svg?style=flat-square)](https://github.com/LSPosed/LSPosed)
 [![License](https://img.shields.io/badge/License-Apache_2.0-5856D6.svg?style=flat-square)](LICENSE)
 
-> **当前版本**：`v2.5.3`（`versionCode = 69`）
+> **当前版本**：`v2.6.0`（`versionCode = 70`）
 >
 > 版本号以 [`app/build.gradle.kts`](app/build.gradle.kts) 的 `versionName` / `versionCode` 为准，`version.json`、`package.json`、本文档与 [CHANGELOG.md](CHANGELOG.md) 与其保持一致。
 
@@ -28,7 +28,7 @@
 
 ```mermaid
 graph TD
-    subgraph Client["客户端层 feature/* · Jetpack Compose (Apple HIG)"]
+subgraph Client["客户端层 feature/* · Jetpack Compose (Material 3)"]
         A["feature/map · feature/mock<br/>feature/route · feature/settings"] -->|StateFlow| B["ui/viewmodel<br/>SimulationViewModel / MapViewModel"]
         B -->|协程下发| C["core/location/MockLocationService"]
         B -.->|版本比对| V["core/data/VersionSyncManager"]
@@ -168,7 +168,8 @@ graph TD
 - **轨迹录制**（v2.4 新增，真实路线采集）：**入口唯一** —— 地图页「路线」标签右上角的红色圆点按钮，不需要先规划航点。点进去开始录制，手机放口袋走/跑，停止后自动存成轨迹，可收藏、可一键转为巡航路线（闭合轨迹自动设为环形）。录制期间不能同时巡航/单点/摇杆，录到的必须是真实定位。
 - **桌面悬浮摇杆**：具备阻尼回弹与航向锁定，可实时调整配速（步行 5 km/h、跑步 12 km/h、骑行 25 km/h、驾车 60 km/h，以及瞬移）。
 - **收藏与路线库**：地点收藏与航线收藏分列呈现，点按即可把地图与十字准星移到该点或载入该航线。
-- **运行诊断**：关于页可一键查看设备型号、Android API 级别、CPU 架构与模块运行状态。
+- **外观**。在「设置 → 外观」切换液态玻璃、强调色和壁纸。默认使用「流畅」档，地图抽屉和底栏保留实时玻璃。「精细」档为卡片和悬浮控件增加实时采样。Android 12 支持实时模糊，Android 13 起支持边缘折射。默认关闭的「跟随系统省电模式」会在系统省电时暂用实色，退出后自动恢复玻璃。
+- **设置与诊断**。「设置」首页可打开路线库、检查版本更新和查看关于与致谢。「设备与诊断」显示设备型号、Android API 级别、CPU 架构与构建信息。
 
 ---
 

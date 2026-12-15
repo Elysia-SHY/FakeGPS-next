@@ -1,6 +1,7 @@
 package com.kyant.backdrop.shadow
 
 import androidx.compose.ui.Modifier
+import com.kyant.backdrop.canDrawLayers
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Outline
@@ -19,6 +20,7 @@ import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.requireGraphicsContext
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Density
+import com.kyant.backdrop.internal.DecorationCache
 import com.kyant.backdrop.internal.ShapeProvider
 import com.kyant.backdrop.internal.clipOutline
 import com.kyant.backdrop.isRenderEffectSupported
@@ -70,6 +72,7 @@ internal class InnerShadowNode(
 
     private var shadowLayer: GraphicsLayer? = null
 
+    private val cache = DecorationCache<InnerShadow>()
     private val paint = Paint()
     private var clipPath: Path? = null
 
@@ -78,7 +81,7 @@ internal class InnerShadowNode(
     override fun ContentDrawScope.draw() {
         drawContent()
 
-        if (!isRenderEffectSupported()) return
+        if (!canDrawLayers || !isRenderEffectSupported()) return
 
         val shadow = shadow() ?: return
 
@@ -100,28 +103,30 @@ internal class InnerShadowNode(
                     null
                 }
 
-            configurePaint(shadow)
+            if (cache.needsRecording(shadow, outline, size, density.density, layoutDirection)) {
+                configurePaint(shadow)
 
-            shadowLayer.alpha = shadow.alpha
-            shadowLayer.blendMode = shadow.blendMode
-            if (prevRadius != radius) {
-                shadowLayer.renderEffect =
-                    if (radius > 0f) {
-                        BlurEffect(radius, radius, TileMode.Decal)
-                    } else {
-                        null
-                    }
-                prevRadius = radius
-            }
-            shadowLayer.record {
-                val canvas = drawContext.canvas
-                canvas.save()
-                canvas.clipOutline(outline, clipPath)
-                canvas.drawOutline(outline, paint)
-                canvas.translate(offsetX, offsetY)
-                canvas.drawOutline(outline, ShadowMaskPaint)
-                canvas.translate(-offsetX, -offsetY)
-                canvas.restore()
+                shadowLayer.alpha = shadow.alpha
+                shadowLayer.blendMode = shadow.blendMode
+                if (prevRadius != radius) {
+                    shadowLayer.renderEffect =
+                        if (radius > 0f) {
+                            BlurEffect(radius, radius, TileMode.Decal)
+                        } else {
+                            null
+                        }
+                    prevRadius = radius
+                }
+                shadowLayer.record {
+                    val canvas = drawContext.canvas
+                    canvas.save()
+                    canvas.clipOutline(outline, clipPath)
+                    canvas.drawOutline(outline, paint)
+                    canvas.translate(offsetX, offsetY)
+                    canvas.drawOutline(outline, ShadowMaskPaint)
+                    canvas.translate(-offsetX, -offsetY)
+                    canvas.restore()
+                }
             }
 
             val canvas = drawContext.canvas
@@ -141,6 +146,9 @@ internal class InnerShadowNode(
     }
 
     override fun onDetach() {
+        prevRadius = Float.NaN
+        clipPath = null
+        cache.clear()
         val graphicsContext = requireGraphicsContext()
         shadowLayer?.let { layer ->
             graphicsContext.releaseGraphicsLayer(layer)

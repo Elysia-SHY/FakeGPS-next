@@ -65,7 +65,9 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
+import com.mockrun.app.core.designsystem.AppAppearancePreferences
 import com.mockrun.app.core.designsystem.AppShapes
+import com.mockrun.app.core.designsystem.BottomBarMetrics
 import com.mockrun.app.core.designsystem.LocalGlassBackdrop
 import com.mockrun.app.core.designsystem.LocalIsDarkTheme
 import com.mockrun.app.core.designsystem.LocalLiquidGlassEnabled
@@ -114,11 +116,6 @@ fun AndroidFloatingBottomBar(
         animationSpec = MotionTokens.DockJellySpringSpec,
         label = "dockJellyProgress"
     )
-    val highlightProgress = animateFloatAsState(
-        targetValue = if ((isPressed || isDragging) && animatorsEnabled) 1f else 0f,
-        animationSpec = MotionTokens.DockJellySpringSpec,
-        label = "dockHighlightProgress"
-    )
     val dragProgress = animateFloatAsState(
         targetValue = if (isDragging && animatorsEnabled) 1f else 0f,
         animationSpec = MotionTokens.DockJellySpringSpec,
@@ -141,10 +138,10 @@ fun AndroidFloatingBottomBar(
     Box(
         modifier = modifier
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .widthIn(max = 480.dp)
+            .padding(horizontal = BottomBarMetrics.barHorizontalMargin, vertical = BottomBarMetrics.barVerticalMargin)
+            .widthIn(max = BottomBarMetrics.barMaxWidth)
             .fillMaxWidth()
-            .height(72.dp)
+            .height(BottomBarMetrics.barHeight)
     ) {
         // Keep the chrome and the floating lens as siblings. Applying
         // liquidGlass to the outer Box clips the scaled lens to the dock.
@@ -162,7 +159,7 @@ fun AndroidFloatingBottomBar(
                 },
                 backdrop = backdrop,
                 borderWidth = 0.75.dp,
-                tintAlpha = if (isDark) 0.30f else 0.34f,
+                tintAlpha = if (isDark) 0.52f else 0.62f,
                 layerBlock = {
                     scaleX = 1f + 0.010f * pressProgress.value
                     scaleY = 1f - 0.022f * pressProgress.value
@@ -175,7 +172,7 @@ fun AndroidFloatingBottomBar(
                 .fillMaxSize()
                 .padding(horizontal = 5.dp, vertical = 3.dp)
                 .drawWithContent {
-                    val progress = highlightProgress.value
+                    val progress = pressProgress.value
                     if (progress > 0.01f) {
                         drawCircle(
                             brush = Brush.radialGradient(
@@ -223,7 +220,6 @@ fun AndroidFloatingBottomBar(
                             }
                         }
 
-                        var previousX = down.position.x
                         var dragging = false
                         var pointerPressed = true
                         var dragPosition = pointerPosition
@@ -254,8 +250,7 @@ fun AndroidFloatingBottomBar(
                             while (pointerPressed) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                val deltaX = change.position.x - previousX
-                                previousX = change.position.x
+                                val deltaX = change.position.x - down.position.x
                                 pointerPressed = change.pressed
                                 touchPosition = change.position
                                 val nextDragPosition = indicatorPositionForTouch(
@@ -318,7 +313,7 @@ fun AndroidFloatingBottomBar(
                 .fillMaxHeight()
                 .padding(horizontal = 5.dp, vertical = 3.dp)
                 .then(
-                    if (liquidGlass && backdrop != null) {
+                    if (liquidGlass && backdrop != null && AppAppearancePreferences.detailedGlass.value) {
                         Modifier.drawBackdrop(
                             backdrop = backdrop,
                             shape = { AppShapes.pill },
@@ -380,7 +375,7 @@ fun AndroidFloatingBottomBar(
                         Modifier
                             .graphicsLayer(indicatorMotion)
                             .clip(AppShapes.pill)
-                            .background(scheme.primaryContainer)
+                            .background(scheme.onSurface.copy(alpha = 0.07f))
                     }
                 )
 
@@ -395,7 +390,7 @@ fun AndroidFloatingBottomBar(
                     val selected = index == selectedIndex
                     val contentColor = lerp(
                         scheme.onSurfaceVariant,
-                        if (liquidGlass) scheme.primary else scheme.onPrimaryContainer,
+                        scheme.primary,
                         if (selected) 1f else 0f
                     )
 

@@ -5,16 +5,17 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -23,15 +24,16 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.mockrun.app.ui.components.AndroidFloatingBottomBar
 import com.mockrun.app.ui.components.AppUpdateDialog
 import com.mockrun.app.ui.components.FloatingTabItem
-import com.mockrun.app.feature.settings.AboutScreen
+import com.mockrun.app.feature.settings.SettingsScreen
 import com.mockrun.app.feature.mock.LocationMockScreen
 import com.mockrun.app.feature.map.MapScreen
 import com.mockrun.app.feature.map.MapTab
 import com.mockrun.app.feature.route.RouteLibraryScreen
 import com.mockrun.app.core.designsystem.AppAppearancePreferences
+import com.mockrun.app.core.designsystem.useLiquidGlass
+import com.mockrun.app.core.designsystem.ScreenInsets
 import com.mockrun.app.core.designsystem.AppBackground
 import com.mockrun.app.core.designsystem.BackgroundThemeManager
-import com.mockrun.app.core.designsystem.GlassCapabilities
 import com.mockrun.app.core.designsystem.LocalGlassBackdrop
 import com.mockrun.app.core.designsystem.LocalLiquidGlassEnabled
 import com.mockrun.app.ui.viewmodel.MapViewModel
@@ -43,15 +45,15 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 sealed class Screen(val route: String, val title: String, val icon: ImageVector) {
     object Location : Screen("location", "定位", Icons.Default.Place)
-    object Route : Screen("route", "路线", Icons.Default.Navigation)
-    object Features : Screen("features", "功能", Icons.Default.Build)
-    object About : Screen("about", "关于", Icons.Default.Info)
+    object Route : Screen("route", "路线", Icons.Default.Route)
+    object Features : Screen("features", "功能", Icons.Default.Tune)
+    object About : Screen("about", "设置", Icons.Default.Settings)
     object Library : Screen("library", "路线库", Icons.Default.Menu)
 
     // Backward-compatibility aliases
     object Map : Screen("location", "定位", Icons.Default.Place)
-    object LocationMock : Screen("features", "功能", Icons.Default.Build)
-    object RouteSimulation : Screen("route", "路线", Icons.Default.Navigation)
+    object LocationMock : Screen("features", "功能", Icons.Default.Tune)
+    object RouteSimulation : Screen("route", "路线", Icons.Default.Route)
 }
 
 @Composable
@@ -63,17 +65,15 @@ fun AppNavigation(
     val configuration = LocalConfiguration.current
     val isTablet = configuration.screenWidthDp >= 600
 
-    val liquidGlassRequested by AppAppearancePreferences.liquidGlassEnabled
-    val liquidGlassEnabled = liquidGlassRequested && GlassCapabilities.supportsBackdropBlur
+    val liquidGlassEnabled = useLiquidGlass()
     val chromeBackdrop = if (liquidGlassEnabled) {
         rememberLayerBackdrop(captureHeightFraction = 0.20f)
     } else {
         null
     }
-    val atlasBackdrop = if (liquidGlassEnabled) rememberLayerBackdrop() else null
+    val atlasBackdrop = if (liquidGlassEnabled && AppAppearancePreferences.detailedGlass.value) rememberLayerBackdrop() else null
 
-    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomBarPadding = navBarBottom + 94.dp
+    val bottomBarPadding = ScreenInsets.bottomInset(extra = 6.dp)
 
     val navigationTabs = remember {
         listOf(
@@ -86,7 +86,7 @@ fun AppNavigation(
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val saveableStateHolder = rememberSaveableStateHolder()
-    var showLibrarySubScreen by remember { mutableStateOf(false) }
+    var showLibrarySubScreen by rememberSaveable { mutableStateOf(false) }
 
     val updateStatus by VersionSyncManager.status
     val showUpdatePrompt by VersionSyncManager.showUpdatePrompt
@@ -115,7 +115,9 @@ fun AppNavigation(
                 .fillMaxSize()
                 .then(
                     if (chromeBackdrop != null) {
-                        Modifier.layerBackdrop(chromeBackdrop)
+                        // The dock exports only the bottom strip. Reuse the same
+                        // page display list for the visible and cropped passes.
+                        Modifier.layerBackdrop(chromeBackdrop).graphicsLayer()
                     } else {
                         Modifier
                     }
@@ -192,13 +194,7 @@ fun AppNavigation(
                         }
 
                         else -> {
-                            AboutScreen(
-                                isLiquidGlass = liquidGlassEnabled,
-                                supportsLiquidGlass = GlassCapabilities.supportsBackdropBlur,
-                                isTablet = isTablet,
-                                onToggleLiquidGlass = {
-                                    AppAppearancePreferences.setLiquidGlassEnabled(context, it)
-                                },
+                            SettingsScreen(
                                 onNavigateToLibrary = { showLibrarySubScreen = true },
                                 sharedGlassBackdrop = atlasBackdrop
                             )

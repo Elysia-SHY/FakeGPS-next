@@ -52,9 +52,9 @@ fun MapFloatingActions(
             AtlasSurface(
                 isLiquidGlass = isLiquidGlass,
                 shape = CircleShape,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                elevation = if (isLiquidGlass) 14.dp else 5.dp,
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                elevation = 3.dp,
                 modifier = Modifier
                     .size(54.dp)
                     .semantics { contentDescription = "全览路线" }
@@ -78,7 +78,7 @@ fun MapFloatingActions(
                     Icon(
                         Icons.Rounded.CenterFocusStrong,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -89,9 +89,9 @@ fun MapFloatingActions(
         AtlasSurface(
             isLiquidGlass = isLiquidGlass,
             shape = CircleShape,
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            elevation = if (isLiquidGlass) 14.dp else 5.dp,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            elevation = 3.dp,
             modifier = Modifier
                 .size(54.dp)
                 .semantics { contentDescription = "真机物理定位" }
@@ -138,7 +138,7 @@ fun MapFloatingActions(
                 Icon(
                     Icons.Default.MyLocation,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(24.dp)
                 )
             }

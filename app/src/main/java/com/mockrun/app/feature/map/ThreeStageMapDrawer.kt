@@ -23,6 +23,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.layout.layout
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -308,16 +310,19 @@ fun ThreeStageMapDrawer(
         var isAnimatingRelease by remember { mutableStateOf(false) }
         var dragHeight by remember { mutableStateOf<Float?>(null) }
         var handleCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
-        val renderedHeight = dragHeight ?: drawerHeight.value
-        val renderedSurfaceHeight = (renderedHeight - bottomReservation.value)
-            .coerceAtLeast(DrawerHandleHeight.value)
-        val visibleStage = when {
-            anchors == null -> stage
-            renderedHeight >= (anchors.halfExpanded.value + anchors.expanded.value) / 2f ->
-                MapDrawerStage.EXPANDED
-            renderedHeight >= (anchors.collapsed.value + anchors.halfExpanded.value) / 2f ->
-                MapDrawerStage.HALF_EXPANDED
-            else -> MapDrawerStage.COLLAPSED
+        // Height changes every frame. Recompose the panel only at stage boundaries.
+        val visibleStage by remember(stage, anchors) {
+            derivedStateOf {
+                val height = dragHeight ?: drawerHeight.value
+                when {
+                    anchors == null -> stage
+                    height >= (anchors.halfExpanded.value + anchors.expanded.value) / 2f ->
+                        MapDrawerStage.EXPANDED
+                    height >= (anchors.collapsed.value + anchors.halfExpanded.value) / 2f ->
+                        MapDrawerStage.HALF_EXPANDED
+                    else -> MapDrawerStage.COLLAPSED
+                }
+            }
         }
         val scrollState = rememberScrollState()
 
@@ -537,7 +542,7 @@ fun ThreeStageMapDrawer(
                 .widthIn(max = DrawerMaxWidth + horizontalMargin * 2f)
                 .fillMaxWidth()
                 .padding(horizontal = horizontalMargin)
-                .height(renderedHeight.dp)
+                .drawerHeight { (dragHeight ?: drawerHeight.value).dp }
                 .alpha(if (measuredHeights == null) 0f else 1f)
                 .onGloballyPositioned { coordinates ->
                     latestOnHeightChanged(coordinates.size.height)
@@ -547,13 +552,17 @@ fun ThreeStageMapDrawer(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(renderedSurfaceHeight.dp)
+                    .drawerHeight {
+                        ((dragHeight ?: drawerHeight.value).dp - bottomReservation)
+                            .coerceAtLeast(DrawerHandleHeight)
+                    }
                     .offset(y = -bottomReservation)
                     .liquidGlass(
                         isLiquidGlass = isLiquidGlass,
                         shape = AppShapes.sheet,
-                        elevation = 20.dp,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                        elevation = 8.dp,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tintAlpha = 0.66f
                     )
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -563,11 +572,11 @@ fun ThreeStageMapDrawer(
                     ) {
                         Box(
                             modifier = Modifier
-                                .widthIn(min = 42.dp, max = 42.dp)
+                                .widthIn(min = 36.dp, max = 36.dp)
                                 .height(5.dp)
                                 .clip(RoundedCornerShape(3.dp))
                                 .background(
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
                                 )
                         )
                     }
@@ -638,4 +647,10 @@ private fun DrawerStageHeightProbe(
         }
         layout(constraints.maxWidth, 0) {}
     }
+}
+
+private fun Modifier.drawerHeight(height: () -> Dp): Modifier = layout { measurable, constraints ->
+    val px = height().roundToPx().coerceIn(constraints.minHeight, constraints.maxHeight)
+    val child = measurable.measure(constraints.copy(minHeight = px, maxHeight = px))
+    layout(child.width, child.height) { child.placeRelative(0, 0) }
 }

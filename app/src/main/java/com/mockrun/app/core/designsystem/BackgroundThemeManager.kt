@@ -192,7 +192,7 @@ fun AppBackground(modifier: Modifier = Modifier) {
                     )
             )
         }
-        AtlasAmbientLight(Modifier.fillMaxSize())
+        if (customBitmap != null) AtlasAmbientLight(Modifier.fillMaxSize())
     }
 }
 

@@ -1088,14 +1088,8 @@ private fun SectionCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    OutlinedCard(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = AppSpacing.pageH),
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    com.mockrun.app.core.designsystem.AtlasGroup(
+        modifier = modifier.fillMaxWidth().padding(horizontal = AppSpacing.pageH)
     ) {
         Column(content = content)
     }

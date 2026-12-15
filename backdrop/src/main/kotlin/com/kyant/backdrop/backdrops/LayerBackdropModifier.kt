@@ -1,8 +1,10 @@
 package com.kyant.backdrop.backdrops
 
 import androidx.compose.ui.Modifier
+import com.kyant.backdrop.canDrawLayers
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
@@ -55,6 +57,16 @@ private class LayerBackdropNode(
 ) : DrawModifierNode, GlobalPositionAwareModifierNode, Modifier.Node() {
 
     override fun ContentDrawScope.draw() {
+        if (!canDrawLayers) return drawContent()
+        // Record once and replay the display list for the visible page. A
+        // cropped or customized export still needs its own drawing pass.
+        if (backdrop.canReplayContent && size.width > 0f && size.height > 0f) {
+            backdrop.captureTopPx = 0
+            recordLayer(backdrop.graphicsLayer) { this@draw.drawContent() }
+            drawLayer(backdrop.graphicsLayer)
+            return
+        }
+
         drawContent()
         val fullHeight = size.height.toInt().coerceAtLeast(1)
         val captureHeight = (

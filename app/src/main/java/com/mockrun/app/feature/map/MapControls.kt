@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -17,8 +16,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,10 +28,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mockrun.app.core.designsystem.AppShapes
 import com.mockrun.app.core.designsystem.AtlasSurface
-import com.mockrun.app.core.designsystem.LocalGlassBackdrop
-import com.mockrun.app.core.designsystem.LocalIsDarkTheme
 import com.mockrun.app.core.designsystem.LocalLiquidGlassEnabled
-import com.mockrun.app.core.designsystem.liquidGlass
 
 internal val MapVerticalZoomControlHeight = 176.dp
 private val MapVerticalZoomTrackHeight = 72.dp
@@ -81,9 +75,9 @@ fun MapVerticalZoomControl(
             .height(MapVerticalZoomControlHeight),
         isLiquidGlass = isLiquidGlass,
         shape = shape,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        containerColor = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        elevation = if (isLiquidGlass) 16.dp else 6.dp
+        elevation = 3.dp
     ) {
         Column(
             modifier = Modifier
@@ -100,7 +94,7 @@ fun MapVerticalZoomControl(
                 Icon(
                     Icons.Default.Add,
                     contentDescription = "放大地图",
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -184,108 +178,11 @@ fun MapVerticalZoomControl(
                 Icon(
                     Icons.Default.Remove,
                     contentDescription = "缩小地图",
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(20.dp)
                 )
             }
         }
-    }
-}
-
-/**
- * Material 3 search field shared by the location and route drawers.
- *
- * Keeping the clear action inside the field preserves the one-tap search reset
- * while letting Material 3 own focus, state-layer, shape, and text styling.
- */
-@Composable
-fun MapSearchField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    onClear: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val isLiquidGlass = LocalLiquidGlassEnabled.current
-    val backdrop = LocalGlassBackdrop.current
-    val useGlass = isLiquidGlass && backdrop != null
-    val isDark = LocalIsDarkTheme.current
-    val fieldColors = if (useGlass) {
-        TextFieldDefaults.colors(
-            focusedContainerColor = Color.Transparent,
-            unfocusedContainerColor = Color.Transparent,
-            disabledContainerColor = Color.Transparent,
-            focusedIndicatorColor = Color.Transparent,
-            unfocusedIndicatorColor = Color.Transparent,
-            disabledIndicatorColor = Color.Transparent,
-            cursorColor = MaterialTheme.colorScheme.primary
-        )
-    } else {
-        TextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            focusedIndicatorColor = Color.Transparent,
-            unfocusedIndicatorColor = Color.Transparent,
-            disabledIndicatorColor = Color.Transparent,
-            cursorColor = MaterialTheme.colorScheme.primary
-        )
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .liquidGlass(
-                isLiquidGlass = useGlass,
-                shape = AppShapes.panel,
-                elevation = if (useGlass) 12.dp else 2.dp,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                backdrop = backdrop,
-                borderWidth = if (useGlass) 0.75.dp else 1.dp,
-                tintAlpha = if (isDark) 0.28f else 0.34f
-            ),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        TextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp),
-            singleLine = true,
-            shape = AppShapes.panel,
-            textStyle = MaterialTheme.typography.bodyMedium,
-            colors = fieldColors,
-            placeholder = {
-                Text(
-                    text = placeholder,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            },
-            trailingIcon = if (value.isNotEmpty()) {
-                {
-                    IconButton(onClick = onClear) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "清除搜索内容",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            } else {
-                null
-            }
-        )
     }
 }
 

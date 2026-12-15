@@ -22,7 +22,7 @@ fun AtlasGlassPage(
     background: @Composable BoxScope.() -> Unit = { AppBackground() },
     content: @Composable BoxScope.() -> Unit
 ) {
-    val isLiquidGlass = LocalLiquidGlassEnabled.current
+    val isLiquidGlass = LocalLiquidGlassEnabled.current && AppAppearancePreferences.detailedGlass.value
     val backdrop = sharedBackdrop ?: if (isLiquidGlass) rememberLayerBackdrop() else null
 
     Box(modifier = modifier.fillMaxSize()) {

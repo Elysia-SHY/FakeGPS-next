@@ -13,7 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -66,14 +66,14 @@ fun RouteLibraryScreen(
     // rememberSaveable：转屏重建 Activity 后仍停在这一层
     var showTrackScreen by rememberSaveable { mutableStateOf(false) }
 
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var routeToRename by remember { mutableStateOf<Route?>(null) }
     var renameInput by remember { mutableStateOf("") }
     var routeToDelete by remember { mutableStateOf<Route?>(null) }
 
     val filteredRoutes = remember(savedRoutes, searchQuery) {
         if (searchQuery.isBlank()) savedRoutes
-        else savedRoutes.filter { it.name.contains(searchQuery, ignoreCase = true) }
+        else savedRoutes.filter { it.name.contains(searchQuery.trim(), ignoreCase = true) }
     }
 
     val dateFormatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
@@ -83,7 +83,7 @@ fun RouteLibraryScreen(
     val bottomInset = ScreenInsets.bottomInset(includeBottomBar = false)
 
     // 显式返回：复用系统 Back 语义 —— AppNavigation.kt:100 的 BackHandler 负责
-    // 收起覆盖层并保留底层 Tab（从「关于」进来时不会跳回「路线」）。
+    // 收起覆盖层并保留底层 Tab（从「设置」进来时不会跳回「路线」）。
     val backDispatcherOwner = LocalOnBackPressedDispatcherOwner.current
 
     // 空库 CTA「导入 GPX」：与 MapScreen / RouteSimulationScreen 走同一条导入链路。
@@ -176,13 +176,22 @@ fun RouteLibraryScreen(
                 }
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                     contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(22.dp)
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(32.dp)
                 )
             }
-            Spacer(Modifier.weight(1f))
+            Text(
+                text = "路线库",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.headlineMedium
+            )
+            if (savedRoutes.isNotEmpty()) {
+                IconButton(onClick = { gpxPickerLauncher.launch(arrayOf("*/*")) }) {
+                    Icon(Icons.Default.FileOpen, contentDescription = "导入 GPX")
+                }
+            }
             TextButton(onClick = { showTrackScreen = !showTrackScreen }) {
                 Text(
                     text = if (showTrackScreen) "关闭轨迹库" else "轨迹录制",
@@ -191,72 +200,16 @@ fun RouteLibraryScreen(
             }
         }
 
-        // =====================================================================
-        // 1. Page Head —— 与其他页面共用同一排版基准
-        // =====================================================================
-        AtlasPageHeader(
-            title = "路线库",
-            description = "管理已保存路线、轨迹与 GPX 数据",
-            status = "${savedRoutes.size} 条路线",
-            statusTone = if (savedRoutes.isEmpty()) {
-                AtlasStatusTone.NEUTRAL
-            } else {
-                AtlasStatusTone.ACTIVE
-            },
-            modifier = Modifier.padding(start = 20.dp, end = 16.dp, top = 10.dp, bottom = 18.dp)
-        )
-
-        // =====================================================================
-        // 2. 搜索框 —— 复用地图页的 M3 OutlinedTextField 封装
-        // =====================================================================
-        TextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            modifier = Modifier
-                .padding(start = 16.dp, end = 16.dp, top = 4.dp)
-                .fillMaxWidth()
-                .heightIn(min = 52.dp),
-            singleLine = true,
-            shape = AppShapes.panel,
-            textStyle = MaterialTheme.typography.bodyMedium,
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                disabledIndicatorColor = Color.Transparent,
-                cursorColor = MaterialTheme.colorScheme.primary
-            ),
-            placeholder = {
-                Text(
-                    text = "搜索路线名称...",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            },
-            trailingIcon = if (searchQuery.isNotEmpty()) {
-                {
-                    IconButton(onClick = { searchQuery = "" }) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "清除搜索",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            } else {
-                null
-            }
-        )
+        // Keep the list visible on short screens and avoid a dead search field in an empty library.
+        if (savedRoutes.isNotEmpty()) {
+            AtlasSearchField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = "搜索 ${savedRoutes.size} 条路线",
+                onClear = { searchQuery = "" },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+        }
 
         Spacer(modifier = Modifier.height(6.dp))
 
@@ -268,7 +221,7 @@ fun RouteLibraryScreen(
             savedRoutes.isEmpty() -> LibraryEmptyState(
                 icon = Icons.Default.Route,
                 title = "暂无保存的路线",
-                subtitle = "在【路线】标签手动画线后点「保存路线」，或直接导入 GPX 文件",
+                subtitle = "在地图上规划并保存路线，或导入 GPX 文件。",
                 bottomInset = bottomInset,
                 primaryText = "去规划路线",
                 primaryIcon = Icons.Default.EditLocationAlt,
@@ -648,6 +601,9 @@ fun RouteLibraryScreen(
 private fun RouteStats(route: Route) {
     val configuration = LocalConfiguration.current
     val stacked = configuration.fontScale >= 1.3f || configuration.screenWidthDp < 380
+    val distance = remember(route.waypoints, configuration.locales) {
+        "%.2f".format(route.totalDistanceKm)
+    }
 
     if (stacked) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -657,7 +613,7 @@ private fun RouteStats(route: Route) {
             ) {
                 AtlasMetric(
                     label = "总距离",
-                    value = "%.2f".format(route.totalDistanceKm),
+                    value = distance,
                     unit = "km",
                     modifier = Modifier.weight(1f)
                 )
@@ -676,7 +632,7 @@ private fun RouteStats(route: Route) {
         ) {
             AtlasMetric(
                 label = "总距离",
-                value = "%.2f".format(route.totalDistanceKm),
+                value = distance,
                 unit = "km",
                 modifier = Modifier.weight(1f)
             )

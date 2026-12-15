@@ -18,6 +18,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,6 +36,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,6 +65,16 @@ fun AtlasSurface(
     content: @Composable BoxScope.() -> Unit
 ) {
     CompositionLocalProvider(LocalContentColor provides contentColor) {
+        if (isLiquidGlass && !AppAppearancePreferences.detailedGlass.value) {
+            // Map buttons use tinted material without their own background pass.
+            Box(
+                modifier = modifier.clip(shape)
+                    .background(containerColor.copy(alpha = 0.92f))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.32f), shape),
+                content = content
+            )
+            return@CompositionLocalProvider
+        }
         Box(
             modifier = modifier.liquidGlass(
                 isLiquidGlass = isLiquidGlass,
@@ -87,6 +105,10 @@ fun AtlasGlassGroup(
     backdrop: Backdrop? = LocalGlassBackdrop.current,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    if (!isLiquidGlass || !AppAppearancePreferences.detailedGlass.value) {
+        AtlasGroup(modifier, containerColor, content)
+        return
+    }
     Box(
         modifier = modifier.liquidGlass(
             isLiquidGlass = isLiquidGlass,
@@ -112,12 +134,7 @@ fun AtlasGroup(
     Column(
         modifier = modifier
             .clip(AppShapes.card)
-            .background(containerColor)
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f),
-                shape = AppShapes.card
-            ),
+            .background(containerColor),
         content = content
     )
 }
@@ -161,6 +178,16 @@ fun AtlasPageHeader(
             AtlasStatusPill(text = status, tone = statusTone)
         }
     }
+}
+
+@Composable
+internal fun AtlasSectionLabel(title: String, modifier: Modifier = Modifier) {
+    Text(
+        title,
+        modifier = modifier.padding(start = 4.dp, top = 6.dp).semantics { heading() },
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 @Composable
@@ -331,4 +358,46 @@ fun GlassDialogWindowEffect(enabled: Boolean = LocalLiquidGlassEnabled.current) 
             }
         }
     }
+}
+
+@Composable
+fun AtlasSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    androidx.compose.foundation.text.BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.fillMaxWidth()
+            .clip(AppShapes.icon)
+            .background(scheme.onSurface.copy(alpha = 0.075f))
+            .heightIn(min = 46.dp),
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(scheme.primary),
+        decorationBox = { input ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.width(12.dp))
+                Icon(Icons.Default.Search, null, Modifier.size(21.dp), tint = scheme.onSurfaceVariant)
+                Spacer(Modifier.width(7.dp))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) Text(
+                        placeholder, style = MaterialTheme.typography.bodyLarge,
+                        color = scheme.onSurfaceVariant, maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                    input()
+                }
+                if (value.isNotEmpty()) {
+                    IconButton(onClick = onClear) {
+                        Icon(Icons.Default.Cancel, "清除搜索内容", Modifier.size(19.dp), tint = scheme.onSurfaceVariant)
+                    }
+                } else Spacer(Modifier.width(12.dp))
+            }
+        }
+    )
 }
