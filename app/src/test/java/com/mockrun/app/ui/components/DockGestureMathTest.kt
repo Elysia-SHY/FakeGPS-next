@@ -92,11 +92,13 @@ class DockGestureMathTest {
     }
 
     @Test fun wholeDockReleaseCarriesBoundedMomentumInEitherDirection() {
-        assertEquals(392f, dockBodyReleaseVelocity(1_000f, 14f), 0.001f)
-        assertEquals(-392f, dockBodyReleaseVelocity(-1_000f, 14f), 0.001f)
-        assertEquals(0f, dockBodyReleaseVelocity(Float.NaN, 14f), 0.001f)
-        assertEquals(60f, dockBodyReleaseVelocity(100f, 14f), 0.001f)
-        assertEquals(-60f, dockBodyReleaseVelocity(-100f, 14f), 0.001f)
+        val limit = DockBodyMaxTravel.value
+        assertEquals(10f, limit, 0.001f)
+        assertEquals(280f, dockBodyReleaseVelocity(1_000f, limit), 0.001f)
+        assertEquals(-280f, dockBodyReleaseVelocity(-1_000f, limit), 0.001f)
+        assertEquals(0f, dockBodyReleaseVelocity(Float.NaN, limit), 0.001f)
+        assertEquals(60f, dockBodyReleaseVelocity(100f, limit), 0.001f)
+        assertEquals(-60f, dockBodyReleaseVelocity(-100f, limit), 0.001f)
     }
 
     @Test fun interruptingASpringDoesNotTeleportToTheFinger() {
@@ -110,17 +112,19 @@ class DockGestureMathTest {
     }
 
     @Test fun wholeDockStretchAndOffsetStayInsideOneInsetBudget() {
+        val limit = DockBodyMaxTravel.value
         for (width in listOf(220f, 328f, 480f)) {
-            val rest = dockBodyShape(width, 14f, 0f, 0f, 0f)
-            val pressed = dockBodyShape(width, 14f, 0f, 1f, 0f)
-            val fast = dockBodyShape(width, 14f, 0f, 1f, dockPull(9f))
+            val rest = dockBodyShape(width, limit, 0f, 0f, 0f)
+            val pressed = dockBodyShape(width, limit, 0f, 1f, 0f)
+            val fast = dockBodyShape(width, limit, 0f, 1f, dockPull(9f))
             assertTrue(pressed.width > rest.width && pressed.height < rest.height)
             assertTrue(fast.width > pressed.width && fast.height < pressed.height)
+            assertTrue(fast.width <= 1.045f && fast.height >= 0.865f)
             for (dx in listOf(-1_000f, -38f, 38f, 1_000f)) {
-                val shift = dockBodyFollow(0f, dx, 14f)
-                val shape = dockBodyShape(width, 14f, shift, 1f, dockPull(dx))
-                assertTrue(kotlin.math.abs(shift) + width * (shape.width - 1f) / 2f <= 14.001f)
-                assertTrue(dockBodyFollow(shift, -dx.signForTest(), 14f) * dx < shift * dx)
+                val shift = dockBodyFollow(0f, dx, limit)
+                val shape = dockBodyShape(width, limit, shift, 1f, dockPull(dx))
+                assertTrue(kotlin.math.abs(shift) + width * (shape.width - 1f) / 2f <= limit + 0.001f)
+                assertTrue(dockBodyFollow(shift, -dx.signForTest(), limit) * dx < shift * dx)
             }
         }
     }

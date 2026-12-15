@@ -92,6 +92,8 @@ import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
+internal val DockBodyMaxTravel = 10.dp
+
 data class FloatingTabItem(
     val route: String,
     val title: String,
@@ -144,7 +146,9 @@ fun AndroidFloatingBottomBar(
     }
     val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
     val density = LocalDensity.current
-    val bodyTravelPx = with(density) { (BottomBarMetrics.barHorizontalMargin - 2.dp).toPx() }
+    val bodyTravelPx = with(density) {
+        minOf(DockBodyMaxTravel, BottomBarMetrics.barHorizontalMargin - 2.dp).toPx()
+    }
     val tabGutterPx = with(density) { 5.dp.toPx() }
     val tabTopInsetPx = with(density) { 3.dp.toPx() }
     val pressProgress = animateFloatAsState(
@@ -201,7 +205,7 @@ fun AndroidFloatingBottomBar(
     val bodyMotion: GraphicsLayerScope.() -> Unit = {
         val shape = dockScale(size.width)
         translationX = displayedDockOffset()
-        translationY = if (animatorsEnabled) 1.5.dp.toPx() * pressProgress.value.coerceIn(-0.15f, 1f) else 0f
+        translationY = if (animatorsEnabled) 1.1.dp.toPx() * pressProgress.value.coerceIn(-0.15f, 1f) else 0f
         scaleX = shape.width
         scaleY = shape.height
     }
@@ -509,8 +513,8 @@ internal fun dockBodyShape(
     // The whole dock shares one horizontal budget for stretch and translation.
     val widthBudget = 1f + 2f * (travelLimit - abs(offset)).coerceAtLeast(0f) / barWidth.coerceAtLeast(1f)
     return DockBodyShape(
-        width = minOf(widthBudget, (1f + 0.048f * pressure + 0.018f * speed).coerceIn(0.99f, 1.06f)),
-        height = (1f - 0.115f * pressure - 0.065f * speed).coerceIn(0.82f, 1.025f)
+        width = minOf(widthBudget, (1f + 0.036f * pressure + 0.0135f * speed).coerceIn(0.9925f, 1.045f)),
+        height = (1f - 0.086f * pressure - 0.049f * speed).coerceIn(0.865f, 1.018f)
     )
 }
 

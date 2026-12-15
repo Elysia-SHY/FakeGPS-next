@@ -56,7 +56,7 @@ object MotionTokens {
         visibilityThreshold = 0.004f
     )
     val DockReleaseSpringSpec = spring<Float>(
-        dampingRatio = 0.61f,
+        dampingRatio = 0.68f,
         stiffness = 560f,
         visibilityThreshold = 0.003f
     )
