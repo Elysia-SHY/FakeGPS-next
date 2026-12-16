@@ -1,20 +1,20 @@
 {
-  "versionName": "v2.7.1",
-  "versionCode": 72,
-  "releaseDate": "2026-12-15",
+  "versionName": "v2.7.2",
+  "versionCode": 73,
+  "releaseDate": "2026-12-16",
   "minSdk": 29,
-  "releaseNotes": "# FakeGPS-next v2.7.1\n\n这次只微调悬浮底栏的手感：收小整条底栏的位移、按压形变和回弹幅度，快速反向依然跟手，松手仍回到原位。不是把选中胶囊单独放大，也没有改点击区域。\n\n精细模式仍保留整条底栏的背景模糊，并在符合系统条件时为手指下的镜片加折射；流畅模式不启用折射。\n\n沿用 v2.7.0 的新签名和签名轮换记录。请从官方 GitHub Releases 下载并核对 SHA-256；系统若拒绝覆盖安装，不要卸载旧版或清理数据。",
-  "releaseUrl": "https://github.com/Elysia-SHY/FakeGPS-next/releases/tag/v2.7.1",
-  "downloadUrl": "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.1/FakeGPS-next-v2.7.1-release.apk",
-  "downloadUrlVersioned": "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.1/FakeGPS-next-v2.7.1-release.apk",
-  "sha256": "b3be8b5143c574d7b8fd3050b87a0e62a84e5d0c0085456fff71851da27b9165",
-  "sizeBytes": 4473972,
+  "releaseNotes": "# FakeGPS-next v2.7.2\n\n- 悬浮底栏整条跟随横拖、上拖和斜拖，横向幅度更小，上拉不突然中断，松手后自然回位。\n- 「设置 → 备份与恢复」可导出地点收藏、路线、录制轨迹、可迁移偏好和壁纸。先查看预览，再合并记录或完整恢复。备份未加密。\n- 当前已使用新签名的用户可用正式版覆盖。旧签名用户先用 GitHub Releases 另列的过渡版导出并核对外部备份；Android 14 实测可能拒绝直接换签。请勿先卸载旧版或清理数据。",
+  "releaseUrl": "https://github.com/Elysia-SHY/FakeGPS-next/releases/tag/v2.7.2",
+  "downloadUrl": "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.2/FakeGPS-next-v2.7.2-release.apk",
+  "downloadUrlVersioned": "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.2/FakeGPS-next-v2.7.2-release.apk",
+  "sha256": "fed70da22179af7ee2f2f88e01c695b40838fe78e1c3105f29ce7b9a9317614c",
+  "sizeBytes": 4539508,
   "contact": "2224958076@qq.com",
   "homepage": "https://github.com/Elysia-SHY/FakeGPS-next",
   "mirrorUrls": [
-    "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.1/FakeGPS-next-v2.7.1-release.apk",
-    "https://gh-proxy.com/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.1/FakeGPS-next-v2.7.1-release.apk",
-    "https://ghproxy.net/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.1/FakeGPS-next-v2.7.1-release.apk",
-    "https://gh.llkk.cc/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.1/FakeGPS-next-v2.7.1-release.apk"
+    "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.2/FakeGPS-next-v2.7.2-release.apk",
+    "https://gh-proxy.com/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.2/FakeGPS-next-v2.7.2-release.apk",
+    "https://ghproxy.net/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.2/FakeGPS-next-v2.7.2-release.apk",
+    "https://gh.llkk.cc/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.2/FakeGPS-next-v2.7.2-release.apk"
   ]
 }
