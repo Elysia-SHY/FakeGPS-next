@@ -3,10 +3,14 @@ package com.mockrun.app.ui.components
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
@@ -19,6 +23,7 @@ import com.mockrun.app.core.designsystem.MockRunTheme
 import com.mockrun.app.feature.disclaimer.DisclaimerGateScreen
 import com.mockrun.app.feature.disclaimer.DisclaimerPrefs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -202,6 +207,90 @@ class NoticeAndDockTest {
         }
     }
 
+    @Test fun offStripLiftKeepsTheLensAndAllTabsEngagedButNeverNavigates() = withActivity { activity ->
+        val previous = AppAppearancePreferences.detailedGlass.value
+        val actions = mutableListOf<Int>()
+        val tabs = listOf("定位", "路线", "功能", "设置").map { FloatingTabItem(it, it, Icons.Default.Place) }
+        try {
+            AppAppearancePreferences.detailedGlass.value = true
+            activity.setContent {
+                MockRunTheme {
+                    CompositionLocalProvider(LocalLiquidGlassEnabled provides true) {
+                        Box(Modifier.fillMaxSize()) {
+                            AndroidFloatingBottomBar(
+                                modifier = Modifier.align(Alignment.BottomCenter),
+                                tabs = tabs, currentPosition = 0f, backdrop = emptyBackdrop(),
+                                onTabSelected = { actions.add(it) }
+                            )
+                        }
+                    }
+                }
+            }
+            val group = compose.onNodeWithTag("dock-visual-group")
+            val lens = compose.onNodeWithTag("dock-pressed-refraction")
+            val second = compose.onNodeWithText("路线")
+            fun center() = group.fetchSemanticsNode().boundsInRoot.center
+            fun tabYs() = tabs.map { compose.onNodeWithText(it.title).fetchSemanticsNode().boundsInRoot.center.y }
+            val rest = center()
+            val before = tabYs()
+            second.performTouchInput { down(center); moveBy(Offset(0f, -72f)) }
+            val near = center()
+            assertTrue(near.y < rest.y - 3f)
+            second.performTouchInput { moveBy(Offset(0f, -240f)); advanceEventTime(500L) }
+            lens.assertExists()
+            val high = center()
+            assertTrue(high.y < near.y - 1f)
+            assertTrue(rest.y - high.y in 7f..14.5f)
+            assertEquals(rest.x, high.x, 1f)
+            val lifted = tabYs()
+            assertTrue(lifted.indices.all { lifted[it] < before[it] - 5f })
+            second.performTouchInput { moveBy(Offset(175f, -44f)) }
+            lens.assertExists()
+            assertTrue(center().x - rest.x in 3f..8.5f)
+            assertTrue(center().y <= high.y + 1f)
+            second.performTouchInput { moveBy(Offset(0f, 356f)); up() }
+            compose.waitForIdle()
+            lens.assertDoesNotExist()
+            assertEquals(rest.x, center().x, 1f)
+            assertEquals(rest.y, center().y, 1f)
+            assertEquals(emptyList<Int>(), actions)
+            second.performTouchInput { click() }
+            assertEquals(listOf(1), actions)
+        } finally {
+            compose.runOnIdle { AppAppearancePreferences.detailedGlass.value = previous }
+        }
+    }
+
+    @Test fun quickLiftOfAnotherTabFinishesCentringTheLensWithoutChangingPages() = withActivity { activity ->
+        val tabs = listOf("定位", "路线", "功能", "设置").map { FloatingTabItem(it, it, Icons.Default.Place) }
+        val actions = mutableListOf<Int>()
+        activity.setContent {
+            MockRunTheme {
+                Box(Modifier.fillMaxSize()) {
+                    AndroidFloatingBottomBar(
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        tabs = tabs, currentPosition = 3f,
+                        onTabSelected = { actions.add(it) }
+                    )
+                }
+            }
+        }
+        val second = compose.onNodeWithText("路线")
+        val lens = compose.onNodeWithTag("dock-moving-lens", useUnmergedTree = true)
+        second.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -245f), delayMillis = 12L)
+        }
+        compose.waitForIdle()
+        assertEquals(
+            second.fetchSemanticsNode().boundsInRoot.center.x,
+            lens.fetchSemanticsNode().boundsInRoot.center.x, 2f
+        )
+        second.performTouchInput { up() }
+        compose.onNodeWithText("设置").assertIsSelected()
+        assertEquals(emptyList<Int>(), actions)
+    }
+
     @Test fun allFourTabsMoveAndReverseTogetherThenReturnToTheirAnchor() = withActivity { activity ->
         val actions = mutableListOf<Int>()
         val index = mutableIntStateOf(1)
@@ -225,12 +314,12 @@ class NoticeAndDockTest {
         }
         val right = centers()
         val bodyRight = groupX()
-        org.junit.Assert.assertTrue(right.indices.all { right[it] > rest[it] + width * 0.045f })
-        org.junit.Assert.assertTrue(bodyRight > bodyRest + width * 0.07f)
-        route.performTouchInput { moveBy(Offset(-width * 0.40f, 0f)) }
+        assertTrue(right.indices.all { right[it] > rest[it] + width * 0.012f })
+        assertTrue(bodyRight - bodyRest in (width * 0.024f)..(width * 0.052f))
+        route.performTouchInput { moveBy(Offset(-width * 1.30f, 0f)) }
         val reversed = centers()
-        org.junit.Assert.assertTrue(reversed.indices.all { reversed[it] < right[it] - width * 0.045f })
-        org.junit.Assert.assertTrue(groupX() < bodyRight - width * 0.07f)
+        assertTrue(reversed.indices.all { reversed[it] < right[it] - width * 0.025f })
+        assertTrue(groupX() < bodyRest - width * 0.012f)
         assertEquals(emptyList<Int>(), actions)
         route.performTouchInput { cancel() }
         route.assertIsSelected()

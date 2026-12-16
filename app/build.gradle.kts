@@ -14,14 +14,16 @@ val currentBuildTime: String = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDe
 
 android {
     namespace = "com.mockrun.app"
+    // ADB tests default to .uitest. The opt-in target is the offline fixture only.
+    testBuildType = if (providers.gradleProperty("fgnMotionQaInstrumentation").orNull == "true") "motionQa" else "debug"
     compileSdk = 34
 
     defaultConfig {
         applicationId = "com.mockrun.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 72
-        versionName = "v2.7.1"
+        versionCode = 73
+        versionName = "v2.7.2"
         buildConfigField("String", "BUILD_TIME", "\"$currentBuildTime\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -31,6 +33,13 @@ android {
         debug {
             applicationIdSuffix = ".uitest"
             versionNameSuffix = "-ui"
+        }
+        // Isolated render/gesture fixture. Never publish this build type.
+        create("motionQa") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".qa272"
+            versionNameSuffix = "-motion-qa"
+            matchingFallbacks += "debug"
         }
         create("preview") {
             initWith(getByName("debug"))
@@ -124,6 +133,12 @@ dependencies {
 
     // LSPosed / Xposed API (compileOnly, never pack into dex)
     compileOnly("de.robv.android.xposed:api:82")
+
+    // Instrumentation only: match the versions already resolved by the app runtime.
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation("androidx.test:runner:1.5.0")
+    androidTestImplementation("androidx.core:core-ktx:1.13.1")
+    androidTestImplementation("androidx.collection:collection:1.4.4")
 
     // ---- 单元测试 ----
     testImplementation(libs.junit)

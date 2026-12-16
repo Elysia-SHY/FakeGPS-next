@@ -83,6 +83,13 @@ object BackgroundThemeManager {
     private val wallpaperLock = Any()
     private var requestId = 0L
 
+    /** Serialize a backup snapshot or a replacement with wallpaper imports. */
+    internal fun <T> withBackupLock(replacing: Boolean, action: () -> T): T =
+        synchronized(wallpaperLock) {
+            if (replacing) ++requestId
+            action()
+        }
+
     suspend fun setCustomWallpaper(context: Context, uri: Uri): Boolean =
         importWallpaper(context) { context.contentResolver.openInputStream(uri) }
 

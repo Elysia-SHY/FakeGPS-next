@@ -1,10 +1,17 @@
-﻿package com.mockrun.app.core.data.db
+package com.mockrun.app.core.data.db
 
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface RouteDao {
+    // IDs only: never put the full track history into a single CursorWindow or List.
+    @Query("SELECT id FROM routes ORDER BY id LIMIT :limit")
+    suspend fun backupIds(limit: Int): List<Long>
+
+    @Query("DELETE FROM routes")
+    suspend fun clearForRestore()
+
     @Query("SELECT * FROM routes ORDER BY createdAt DESC")
     fun getAllRoutes(): Flow<List<RouteEntity>>
 

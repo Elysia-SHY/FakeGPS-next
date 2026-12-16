@@ -14,6 +14,12 @@ object TrackRecordState {
     const val KEY_IS_SIMULATION_ACTIVE = "key_is_sim_active"
     const val KEY_IS_POINT_MOCK_ACTIVE = "key_is_point_mock_active"
 
+    // Recording goes idle before its database insert completes.
+    private val pendingSaves = java.util.concurrent.atomic.AtomicInteger()
+    internal val isSaving: Boolean get() = pendingSaves.get() > 0
+    internal fun beginSave() { pendingSaves.incrementAndGet() }
+    internal fun endSave() { pendingSaves.decrementAndGet() }
+
     private val _isRecording = MutableStateFlow(false)
     val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
 

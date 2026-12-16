@@ -1,5 +1,8 @@
 package com.mockrun.app.ui.components
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Density
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -91,14 +94,56 @@ class DockGestureMathTest {
         assertEquals(3, dockPreviewIndex(3f, 0, 4))
     }
 
-    @Test fun wholeDockReleaseCarriesBoundedMomentumInEitherDirection() {
-        val limit = DockBodyMaxTravel.value
-        assertEquals(10f, limit, 0.001f)
-        assertEquals(280f, dockBodyReleaseVelocity(1_000f, limit), 0.001f)
-        assertEquals(-280f, dockBodyReleaseVelocity(-1_000f, limit), 0.001f)
-        assertEquals(0f, dockBodyReleaseVelocity(Float.NaN, limit), 0.001f)
-        assertEquals(60f, dockBodyReleaseVelocity(100f, limit), 0.001f)
-        assertEquals(-60f, dockBodyReleaseVelocity(-100f, limit), 0.001f)
+    @Test fun releaseInheritsBothAxesWithoutKickingThroughTheTravelLimit() {
+        val travel = DockTravel.from(Density(1f))
+        assertEquals(4f, travel.x, 0.001f)
+        assertEquals(7f, travel.up, 0.001f)
+        assertEquals(3.5f, travel.down, 0.001f)
+        val v = travel.releaseVelocity(Offset(10_000f, -10_000f), Offset(3f, -5f))
+        assertEquals(10f, v.x, 0.001f)
+        assertEquals(-20f, v.y, 0.001f)
+        assertEquals(-40f, dockBodyReleaseVelocity(-1000f, 3f, travel.x), 0.001f)
+        assertEquals(0f, dockBodyReleaseVelocity(Float.NaN, 0f, travel.x), 0.001f)
+        assertEquals(0f, dockBodyReleaseVelocity(500f, travel.x, travel.x), 0.001f)
+    }
+
+    @Test fun returningToTheAnchorDoesNotAccumulateRubberBandDrift() {
+        val limits = DockTravel.from(Density(1f))
+        val body = DockBodyMotion(limits, true)
+        body.grab()
+        body.move(Offset(72f, -125f))
+        val partial = body.offset
+        body.move(Offset(250f, -400f))
+        assertTrue(body.offset.x > partial.x && body.offset.y < partial.y)
+        body.move(Offset(72f, -125f))
+        assertEquals(partial, body.offset)
+        body.move(Offset.Zero)
+        assertEquals(Offset.Zero, body.offset)
+    }
+
+    @Test fun regrabInTheReleaseFrameStartsExactlyWhereTheBarWasDrawn() {
+        val body = DockBodyMotion(DockTravel.from(Density(2.625f)), true)
+        body.grab()
+        body.move(Offset(-672f, -320f))
+        val atRelease = body.offset
+        body.release(Offset(-1_500f, -1_300f))
+        assertEquals(atRelease, body.offset)
+        body.grab()
+        assertEquals(atRelease.x, body.offset.x, 0.001f)
+        assertEquals(atRelease.y, body.offset.y, 0.001f)
+        body.move(Offset(70f, 65f))
+        assertTrue(body.offset.x > atRelease.x && body.offset.y > atRelease.y)
+    }
+
+    @Test fun disabledAnimationsRetainPointerOwnershipButDoNotMove() {
+        val body = DockBodyMotion(DockTravel.from(Density(1f)), false)
+        body.grab()
+        assertTrue(body.pressed)
+        body.move(Offset(100f, -500f))
+        assertEquals(Offset.Zero, body.offset)
+        body.release(Offset(1000f, -1000f))
+        assertTrue(!body.pressed)
+        assertEquals(Offset.Zero, body.offset)
     }
 
     @Test fun interruptingASpringDoesNotTeleportToTheFinger() {
@@ -111,20 +156,27 @@ class DockGestureMathTest {
         assertEquals(1.1f, dockFollowPosition(2.8f, 2.8f, 1.1f, 4), 0.001f)
     }
 
-    @Test fun wholeDockStretchAndOffsetStayInsideOneInsetBudget() {
-        val limit = DockBodyMaxTravel.value
-        for (width in listOf(220f, 328f, 480f)) {
-            val rest = dockBodyShape(width, limit, 0f, 0f, 0f)
-            val pressed = dockBodyShape(width, limit, 0f, 1f, 0f)
-            val fast = dockBodyShape(width, limit, 0f, 1f, dockPull(9f))
-            assertTrue(pressed.width > rest.width && pressed.height < rest.height)
-            assertTrue(fast.width > pressed.width && fast.height < pressed.height)
-            assertTrue(fast.width <= 1.045f && fast.height >= 0.865f)
-            for (dx in listOf(-1_000f, -38f, 38f, 1_000f)) {
-                val shift = dockBodyFollow(0f, dx, limit)
-                val shape = dockBodyShape(width, limit, shift, 1f, dockPull(dx))
-                assertTrue(kotlin.math.abs(shift) + width * (shape.width - 1f) / 2f <= limit + 0.001f)
-                assertTrue(dockBodyFollow(shift, -dx.signForTest(), limit) * dx < shift * dx)
+    @Test fun twoDimensionalStretchAndOffsetStayWithinTheInsetBudgetAtEveryDensity() {
+        for (density in listOf(1f, 2f, 2.625f, 4f)) {
+            val limits = DockTravel.from(Density(density))
+            val leftUp = limits.target(Offset.Zero, Offset(-72f, -125f) * density)
+            assertTrue(leftUp.x / density in -3.0f..-2.7f)
+            assertTrue(leftUp.y / density in -5.6f..-5.1f)
+            for (width in listOf(220f, 328f, 480f).map { it * density }) {
+                val pressed = dockBodyShape(width, limits, Offset.Zero, 1f)
+                val lifted = dockBodyShape(width, limits, leftUp, 1f)
+                assertTrue(pressed.width > 1f && pressed.height < 1f)
+                assertTrue(lifted.width < pressed.width && lifted.height > pressed.height)
+                for (x in listOf(-10_000f, -18f, 0f, 18f, 10_000f)) {
+                    for (y in listOf(-10_000f, -60f, 0f, 60f, 10_000f)) {
+                        val d = limits.target(Offset.Zero, Offset(x, y) * density)
+                        val shape = dockBodyShape(width, limits, d, 1f)
+                        assertTrue(abs(d.x) <= limits.x && d.y in -limits.up..limits.down)
+                        assertTrue(abs(d.x) + width * (shape.width - 1f) / 2f <= limits.edge + 0.001f)
+                        assertTrue(shape.height in 0.94f..1.04f)
+                        assertTrue(shape.width in 0.99f..1.011f)
+                    }
+                }
             }
         }
     }
@@ -138,5 +190,4 @@ class DockGestureMathTest {
         assertEquals(localX, dockPointerInBody(renderedX, bodyWidth, offset, scale), 0.001f)
     }
 
-    private fun Float.signForTest() = if (this < 0f) -1f else 1f
 }

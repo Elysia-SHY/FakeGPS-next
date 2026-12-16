@@ -4,9 +4,19 @@
 
 > **AI 辅助构建声明**：本项目由 ChatGPT（OpenAI）、Claude（Anthropic）、Gemini（Google DeepMind）与 DeepSeek 4.1 Flash（DeepSeek）辅助构建，产出均经项目所有者审阅并在真机验证后合并。完整署名见 [AUTHORS.md](AUTHORS.md)。
 >
-> **版本真源**：`app/build.gradle.kts` 中的 `versionCode` / `versionName` 是唯一权威来源，`version.json` 与 `package.json` 须与其同步。
+> **版本真源**：`app/build.gradle.kts` 中的 `versionCode` / `versionName` 是唯一权威来源，`version.json` 与 `package.json` 须与其同步。尚未发布的候选维持在线更新清单为已发布且校验过的正式版。
 
 ---
+
+## [2.7.2] - 候选版
+
+### 新增
+- 设置新增「备份与恢复」。可在系统文件选择器中选定保存位置，在恢复前查看内容与条目数量。
+- 基于同一份构建准备新签名正式版及单列的旧签名过渡版。过渡版仅用于尚未完成签名迁移的用户。
+
+### 改善
+- 悬浮底栏整条跟随横向、纵向及斜向手势，不在向上越过触摸阈值时突然失去跟手。收小横向幅度，调轻回弹。
+- 松手点在栏外时不误切页。精细模式维持背景模糊及有条件的折射，流畅模式不打开折射。
 
 ## [2.7.1] - 2026-12-15
 

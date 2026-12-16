@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -42,8 +43,8 @@ object MotionTokens {
         stiffness = 440f
     )
     val DockJellySpringSpec = spring<Float>(
-        dampingRatio = 0.67f,
-        stiffness = 695f
+        dampingRatio = 0.61f,
+        stiffness = 670f
     )
     val DockTouchDownSpringSpec = spring<Float>(
         dampingRatio = 0.90f,
@@ -55,10 +56,15 @@ object MotionTokens {
         stiffness = 855f,
         visibilityThreshold = 0.004f
     )
-    val DockReleaseSpringSpec = spring<Float>(
-        dampingRatio = 0.68f,
-        stiffness = 560f,
-        visibilityThreshold = 0.003f
+    val DockFollowSpringSpec = spring<Offset>(
+        dampingRatio = 0.79f,
+        stiffness = 1580f,
+        visibilityThreshold = Offset(0.035f, 0.035f)
+    )
+    val DockReleaseSpringSpec = spring<Offset>(
+        dampingRatio = 0.56f,
+        stiffness = 510f,
+        visibilityThreshold = Offset(0.035f, 0.035f)
     )
 }
 

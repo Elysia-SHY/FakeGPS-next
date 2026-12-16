@@ -108,6 +108,8 @@ class SimulationViewModel @Inject constructor(
     val isRootAvailable: StateFlow<Boolean> = _isRootAvailable.asStateFlow()
 
     init {
+        // A complete data restore restarts the task, not necessarily the process.
+        sensorEngine.refreshSavedChoices()
         if (restoredSelection.targetKey != null && restoredTargetRule == null) {
             // 规则已删除时不再恢复失效 key，界面回退为全局。
             lastMockSelectionStore.saveTargetKey(null)

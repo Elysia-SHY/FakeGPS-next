@@ -38,6 +38,11 @@ class SettingsScreenTest {
                     }
                 }
             }
+            compose.onNodeWithText("备份与恢复").performClick()
+            compose.onNodeWithText("导出备份").assertIsDisplayed().assertHasClickAction()
+            compose.onNodeWithText("从文件恢复").assertIsDisplayed().assertHasClickAction()
+            compose.onNodeWithText("备份未加密", substring = true).assertExists()
+            compose.onNodeWithContentDescription("返回设置").performClick()
             compose.onNodeWithText("外观").performClick()
             compose.onNodeWithText("流畅").assertIsSelected()
             compose.onNodeWithText("精细").performClick().assertIsSelected()

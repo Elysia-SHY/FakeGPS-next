@@ -17,6 +17,9 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.mockrun.app.ui.navigation.AppNavigation
+import com.mockrun.app.core.data.backup.BackupRepository
+import com.mockrun.app.feature.settings.BackupRecoveryGate
+import androidx.compose.runtime.remember
 import com.mockrun.app.core.designsystem.AppAppearancePreferences
 import com.mockrun.app.core.designsystem.MockRunTheme
 import com.mockrun.app.feature.disclaimer.DisclaimerGateScreen
@@ -35,10 +38,24 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        AppAppearancePreferences.initialize(this)
+        val needsRecovery = BackupRepository.needsStartupCleanup(this)
+        if (!needsRecovery) AppAppearancePreferences.initialize(this)
 
         setContent {
+            var ready by remember { mutableStateOf(!needsRecovery) }
             val darkTheme = isSystemInDarkTheme()
+            if (!ready) {
+                MockRunTheme(darkTheme = darkTheme) {
+                    BackupRecoveryGate(
+                        onReady = {
+                            AppAppearancePreferences.initialize(this@MainActivity)
+                            ready = true
+                        },
+                        onExit = { finish() }
+                    )
+                }
+                return@setContent
+            }
             SideEffect {
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = !darkTheme

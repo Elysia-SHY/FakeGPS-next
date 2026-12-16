@@ -36,7 +36,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,14 +84,8 @@ import com.mockrun.app.core.designsystem.LocalLiquidGlassEnabled
 import androidx.compose.foundation.border
 import com.mockrun.app.core.designsystem.MotionTokens
 import com.mockrun.app.core.designsystem.liquidGlass
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.abs
-import kotlin.math.exp
 import kotlin.math.roundToInt
-import kotlin.math.sign
-
-internal val DockBodyMaxTravel = 10.dp
 
 data class FloatingTabItem(
     val route: String,
@@ -118,7 +111,11 @@ fun AndroidFloatingBottomBar(
     val latestSelected by rememberUpdatedState(currentPosition.roundToInt().coerceIn(0, tabCount - 1))
     val hapticFeedback = LocalHapticFeedback.current
 
-    var isPressed by remember { mutableStateOf(false) }
+    val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
+    val density = LocalDensity.current
+    val travel = remember(density) { DockTravel.from(density) }
+    val body = remember(travel, animatorsEnabled) { DockBodyMotion(travel, animatorsEnabled) }
+    val isPressed = body.pressed
     var isDragging by remember { mutableStateOf(false) }
     val detailed = liquidGlass && AppAppearancePreferences.detailedGlass.value
     val backdropPlan = dockBackdropPlan(
@@ -135,19 +132,8 @@ fun AndroidFloatingBottomBar(
     var touchPosition by remember { mutableStateOf(Offset.Zero) }
     var dragPosition by remember(tabCount) { mutableFloatStateOf(0f) }
     var releasedPosition by remember(tabCount) { mutableFloatStateOf(Float.NaN) }
-    var heldDockOffset by remember { mutableFloatStateOf(0f) }
-    var releasedDockOffset by remember { mutableFloatStateOf(Float.NaN) }
-    var bodyReleaseVelocity by remember { mutableFloatStateOf(0f) }
-    val dockOffset = remember { Animatable(0f) }
-    var dragSample by remember { mutableStateOf<DockDragSample?>(null) }
-    val pull = remember { Animatable(0f) }
     val indicatorPosition = remember(tabCount) {
         Animatable(currentPosition.coerceIn(0f, (tabCount - 1).toFloat()))
-    }
-    val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
-    val density = LocalDensity.current
-    val bodyTravelPx = with(density) {
-        minOf(DockBodyMaxTravel, BottomBarMetrics.barHorizontalMargin - 2.dp).toPx()
     }
     val tabGutterPx = with(density) { 5.dp.toPx() }
     val tabTopInsetPx = with(density) { 3.dp.toPx() }
@@ -156,20 +142,7 @@ fun AndroidFloatingBottomBar(
         animationSpec = MotionTokens.DockJellySpringSpec,
         label = "dockJellyProgress"
     )
-    LaunchedEffect(animatorsEnabled) {
-        if (!animatorsEnabled) {
-            pull.snapTo(0f)
-            return@LaunchedEffect
-        }
-        // Only the shared shape relaxes on idle. Neither drag position chases a spring.
-        snapshotFlow { dragSample }.collectLatest { sample ->
-            if (sample != null) {
-                pull.snapTo(sample.pull)
-                delay(58)
-            }
-            pull.animateTo(0f, MotionTokens.DockJellySpringSpec)
-        }
-    }
+    LaunchedEffect(body, isPressed, releaseId) { body.animate() }
     val pressedLensEffects = remember {
         val effects: BackdropEffectScope.() -> Unit = {
             vibrancy()
@@ -193,34 +166,14 @@ fun AndroidFloatingBottomBar(
         !releasedPosition.isNaN() -> releasedPosition
         else -> indicatorPosition.value
     }
-    fun displayedDockOffset(): Float = when {
-        !animatorsEnabled -> 0f
-        isPressed -> heldDockOffset
-        !releasedDockOffset.isNaN() -> releasedDockOffset
-        else -> dockOffset.value
-    }.coerceIn(-bodyTravelPx, bodyTravelPx)
-    fun dockScale(width: Float): DockBodyShape = if (animatorsEnabled) {
-        dockBodyShape(width, bodyTravelPx, displayedDockOffset(), pressProgress.value, pull.value)
-    } else DockBodyShape(1f, 1f)
+    fun dockScale(width: Float, offset: Offset) = dockBodyShape(width, travel, offset, pressProgress.value)
     val bodyMotion: GraphicsLayerScope.() -> Unit = {
-        val shape = dockScale(size.width)
-        translationX = displayedDockOffset()
-        translationY = if (animatorsEnabled) 1.1.dp.toPx() * pressProgress.value.coerceIn(-0.15f, 1f) else 0f
+        val offset = body.offset
+        val shape = dockScale(size.width, offset)
+        translationX = offset.x
+        translationY = offset.y
         scaleX = shape.width
         scaleY = shape.height
-    }
-    LaunchedEffect(isPressed, releaseId, animatorsEnabled, bodyTravelPx) {
-        if (isPressed) return@LaunchedEffect
-        if (!releasedDockOffset.isNaN()) {
-            dockOffset.snapTo(releasedDockOffset)
-            if (isPressed) return@LaunchedEffect
-            releasedDockOffset = Float.NaN
-        }
-        if (animatorsEnabled) dockOffset.animateTo(
-            targetValue = 0f,
-            animationSpec = MotionTokens.DockReleaseSpringSpec,
-            initialVelocity = dockBodyReleaseVelocity(bodyReleaseVelocity, bodyTravelPx)
-        ) else dockOffset.snapTo(0f)
     }
 
     LaunchedEffect(if (isDragging) -1 else highlighted, isPressed, tabCount, releaseId, animatorsEnabled) {
@@ -245,85 +198,95 @@ fun AndroidFloatingBottomBar(
             .fillMaxWidth()
             .height(BottomBarMetrics.barHeight)
             // Hit testing belongs to the stable parent; the entire visual group below moves.
-            .pointerInput(tabCount, animatorsEnabled, bodyTravelPx) {
+            .pointerInput(tabCount, body, tabGutterPx, tabTopInsetPx) {
                 awaitEachGesture {
                     val down = awaitFirstDown(pass = PointerEventPass.Initial)
                     val fullWidth = size.width.toFloat()
                     val slotWidth = ((fullWidth - 2f * tabGutterPx) / tabCount).coerceAtLeast(1f)
-                    fun localX(x: Float): Float =
-                        dockPointerInBody(x, fullWidth, displayedDockOffset(), dockScale(fullWidth).width) - tabGutterPx
-                    fun fingerSlot(x: Float): Float = localX(x) / slotWidth - 0.5f
+                    fun localPoint(point: Offset): Offset {
+                        val offset = body.offset
+                        val shape = dockScale(fullWidth, offset)
+                        return Offset(
+                            dockPointerInBody(point.x, fullWidth, offset.x, shape.width) - tabGutterPx,
+                            dockPointerInBody(point.y, size.height.toFloat(), offset.y, shape.height) - tabTopInsetPx
+                        )
+                    }
+                    fun glowAt(point: Offset) = Offset(
+                        point.x.coerceIn(0f, (fullWidth - 2f * tabGutterPx).coerceAtLeast(0f)),
+                        point.y.coerceIn(0f, (size.height - 2f * tabTopInsetPx).coerceAtLeast(0f))
+                    )
+                    fun fingerSlot(x: Float) = localPoint(Offset(x, 0f)).x / slotWidth - 0.5f
 
-                    heldDockOffset = displayedDockOffset()
+                    body.grab()
                     val startSlot = fingerSlot(down.position.x)
                     val tracker = VelocityTracker()
                     tracker.addPosition(down.uptimeMillis, down.position)
-                    var releaseVelocity = 0f
-                    var previousX = down.position.x
+                    var releaseVelocity = Offset.Zero
                     var previousSlot = startSlot
-                    var previousTime = down.uptimeMillis
-                    var lastHorizontalMove = down.uptimeMillis
+                    var lastMove = down.uptimeMillis
+                    var canCommit = true
+                    var movedPastSlop = false
                     val slop = viewConfiguration.touchSlop
                     val cancelMargin = slop * 2f
                     down.consume()
-                    isPressed = true
                     previewIndex = targetIndexForIndicatorPosition(startSlot, tabCount)
-                    touchPosition = Offset(localX(down.position.x), down.position.y - tabTopInsetPx)
+                    touchPosition = glowAt(localPoint(down.position))
                     try {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             val p = change.position
                             val total = p - down.position
-                            val cancelled = change.isConsumed || event.changes.size > 1 ||
-                                p.y < -cancelMargin || p.y > size.height + cancelMargin ||
-                                p.x < -cancelMargin || p.x > size.width + cancelMargin
+                            if (change.isConsumed || event.changes.size > 1) break
                             change.consume()
-                            if (cancelled) break
                             tracker.addPosition(change.uptimeMillis, p)
-                            if (!isDragging && maxOf(abs(total.x), abs(total.y)) > slop) {
-                                if (abs(total.y) >= abs(total.x)) break
+                            if (p != change.previousPosition) lastMove = change.uptimeMillis
+
+                            // Cancelling a navigation intent must not release the finger.
+                            // Keep following outside the strip, including vertical drags,
+                            // but never let an aborted gesture accidentally change tabs.
+                            if (p.y < -cancelMargin || p.y > size.height + cancelMargin ||
+                                p.x < -cancelMargin || p.x > size.width + cancelMargin) {
+                                canCommit = false
+                            }
+                            if (!movedPastSlop && maxOf(abs(total.x), abs(total.y)) > slop) {
+                                movedPastSlop = true
+                                if (abs(total.y) >= abs(total.x)) canCommit = false
+                            }
+                            // Only horizontal scrubbing takes over the lens. A vertical
+                            // lift must allow the touch-down spring to finish centring it.
+                            if (!isDragging && abs(total.x) > slop) {
                                 dragPosition = displayedPosition().coerceIn(0f, (tabCount - 1).toFloat())
-                                previousX = down.position.x + total.x.sign * slop
-                                previousSlot = fingerSlot(previousX)
+                                previousSlot = fingerSlot(down.position.x + total.x.coerceIn(-slop, slop))
                                 isDragging = true
                             }
+                            body.move(total)
+                            val local = localPoint(p)
+                            touchPosition = glowAt(local)
                             if (isDragging) {
-                                val dx = p.x - previousX
-                                if (dx != 0f) {
-                                    if (animatorsEnabled) {
-                                        heldDockOffset = dockBodyFollow(heldDockOffset, dx, bodyTravelPx)
-                                        val elapsed = (change.uptimeMillis - previousTime).coerceAtLeast(8L)
-                                        dragSample = DockDragSample(change.uptimeMillis, dockPull(dx * 1_000f / elapsed / slotWidth))
-                                    }
-                                    val slot = fingerSlot(p.x)
-                                    dragPosition = dockFollowPosition(dragPosition, previousSlot, slot, tabCount)
-                                    previousSlot = slot
-                                    previousX = p.x
-                                    previousTime = change.uptimeMillis
-                                    lastHorizontalMove = change.uptimeMillis
-                                }
-                                val next = dockPreviewIndex(fingerSlot(p.x), previewIndex, tabCount)
+                                val slot = local.x / slotWidth - 0.5f
+                                dragPosition = dockFollowPosition(dragPosition, previousSlot, slot, tabCount)
+                                previousSlot = slot
+                                // The preview stays with the lens even on an out-of-bounds
+                                // excursion. Only a valid tab change earns a haptic / commit.
+                                val next = dockPreviewIndex(slot, previewIndex, tabCount)
                                 if (previewIndex != next) {
                                     previewIndex = next
-                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (canCommit) hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
                             }
-                            touchPosition = Offset(localX(p.x), p.y - tabTopInsetPx)
                             if (!change.pressed) {
-                                if (isDragging && change.uptimeMillis - lastHorizontalMove <= 85L) {
-                                    releaseVelocity = tracker.calculateVelocity().x
+                                if (movedPastSlop && change.uptimeMillis - lastMove <= 85L) {
+                                    val velocity = tracker.calculateVelocity()
+                                    releaseVelocity = Offset(velocity.x, velocity.y)
                                 }
-                                if (previewIndex != latestSelected) latestOnTabSelected(previewIndex)
+                                if (canCommit && previewIndex != latestSelected) latestOnTabSelected(previewIndex)
                                 break
                             }
                         }
                     } finally {
                         if (isDragging) releasedPosition = dragPosition
-                        releasedDockOffset = heldDockOffset
-                        bodyReleaseVelocity = releaseVelocity
-                        dragSample = null
-                        isPressed = false
+                        body.release(releaseVelocity)
                         isDragging = false
                         previewIndex = -1
                         releaseId++
@@ -466,8 +429,6 @@ internal fun dockBackdropPlan(
     )
 }
 
-private data class DockDragSample(val timestamp: Long, val pull: Float)
-
 internal fun dockFollowPosition(current: Float, previousFinger: Float, finger: Float, count: Int): Float {
     if (count <= 1) return 0f
     val delta = finger - previousFinger
@@ -479,50 +440,8 @@ internal fun dockFollowPosition(current: Float, previousFinger: Float, finger: F
         .coerceIn(0f, (count - 1).toFloat())
 }
 
-internal fun dockBodyFollow(offset: Float, delta: Float, limit: Float): Float {
-    if (limit <= 0f) return 0f
-    val current = offset.coerceIn(-limit, limit)
-    if (delta == 0f) return current
-    val direction = delta.sign
-    val opposite = current * direction < 0f
-    val travelToCenter = if (opposite) abs(current) / 0.60f else 0f
-    if (abs(delta) <= travelToCenter) return current + 0.60f * delta
-
-    val aligned = if (opposite) 0f else abs(current)
-    val outbound = abs(delta) - travelToCenter
-    return direction * (limit - (limit - aligned) * exp(-0.60f * outbound / limit))
-}
-
 internal fun dockPointerInBody(x: Float, width: Float, offset: Float, scaleX: Float): Float =
     (x - width / 2f - offset) / scaleX + width / 2f
-
-internal fun dockPull(velocity: Float): Float =
-    if (velocity.isFinite()) (velocity / 7f).coerceIn(-1f, 1f) else 0f
-
-internal data class DockBodyShape(val width: Float, val height: Float)
-
-internal fun dockBodyShape(
-    barWidth: Float,
-    travelLimit: Float,
-    offset: Float,
-    press: Float,
-    pull: Float
-): DockBodyShape {
-    val pressure = press.coerceIn(-0.15f, 1.12f)
-    val speed = abs(pull).coerceIn(0f, 1f)
-    // The whole dock shares one horizontal budget for stretch and translation.
-    val widthBudget = 1f + 2f * (travelLimit - abs(offset)).coerceAtLeast(0f) / barWidth.coerceAtLeast(1f)
-    return DockBodyShape(
-        width = minOf(widthBudget, (1f + 0.036f * pressure + 0.0135f * speed).coerceIn(0.9925f, 1.045f)),
-        height = (1f - 0.086f * pressure - 0.049f * speed).coerceIn(0.865f, 1.018f)
-    )
-}
-
-// Map real finger speed into the elastic motion and cap it for a single recoil.
-internal fun dockBodyReleaseVelocity(velocity: Float, travelLimit: Float): Float =
-    if (velocity.isFinite() && travelLimit > 0f) {
-        (velocity * 0.6f).coerceIn(-travelLimit * 28f, travelLimit * 28f)
-    } else 0f
 
 internal fun indicatorPositionForTouch(
     xPx: Float,

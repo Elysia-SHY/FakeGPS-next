@@ -289,13 +289,12 @@ class TrackRecordService : Service(), SensorEventListener {
         runCatching { locationManager.removeUpdates(locationListener) }
         runCatching { sensorManager?.unregisterListener(this) }
         releaseWakeLock()
-        TrackRecordState.onStopped()
-
         val snapshot = points.toList()
         val distance = distanceMeters
         val start = startedAt
 
         if (!save || snapshot.size < 2) {
+            TrackRecordState.onStopped()
             stopWhenIdle()
             return
         }
@@ -303,6 +302,8 @@ class TrackRecordService : Service(), SensorEventListener {
         val end = System.currentTimeMillis()
         val steps = sessionSteps()
         saves.begin()
+        TrackRecordState.beginSave()
+        TrackRecordState.onStopped()
         scope.launch {
             runCatching {
                 trackRepository.save(buildTrack(snapshot, distance, start, end, steps))
@@ -311,7 +312,7 @@ class TrackRecordService : Service(), SensorEventListener {
                 saves.complete()
                 stopWhenIdle()
             }
-        }
+        }.invokeOnCompletion { TrackRecordState.endSave() }
     }
 
     private fun stopWhenIdle() {

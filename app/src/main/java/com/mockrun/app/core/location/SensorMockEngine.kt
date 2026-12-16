@@ -38,7 +38,7 @@ class SensorMockEngine @Inject constructor(
     private val rootBridge: RootSuBridge,
     @ApplicationContext private val context: Context
 ) {
-    private val _sensorState = MutableStateFlow(SensorMockData())
+    private val _sensorState = MutableStateFlow(SensorMockData(cadenceStepsPerMin = 0))
     val sensorState: StateFlow<SensorMockData> = _sensorState.asStateFlow()
 
     private var accumulatedSteps: Long = 0L
@@ -51,16 +51,17 @@ class SensorMockEngine @Inject constructor(
     private var lastPersistedCustom: Int = CadencePrefs.DEFAULT_CUSTOM_SPM
 
     init {
-        // SharedPreferences 首读是磁盘 I/O，但这里是轻量文件（3 个键）且只在进程启动时读一次
         val snap = CadencePrefs.load(context)
         userIntentEnabled = snap.enabled
+        refreshSavedChoices(snap)
+    }
+
+    /** A new task may reuse this singleton. Refresh UI values only, never toggle a device operation. */
+    internal fun refreshSavedChoices(snap: CadencePrefs.Snapshot = CadencePrefs.load(context)) {
         lastPersistedMode = snap.mode
         lastPersistedCustom = snap.customSpm
         _sensorState.value = _sensorState.value.copy(
-            cadenceMode = snap.mode,
-            customCadence = snap.customSpm,
-            isEnabled = false,            // root 探测完成前不谎报已注入
-            cadenceStepsPerMin = 0
+            cadenceMode = snap.mode, customCadence = snap.customSpm
         )
     }
 

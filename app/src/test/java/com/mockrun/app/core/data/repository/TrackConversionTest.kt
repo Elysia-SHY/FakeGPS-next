@@ -14,6 +14,8 @@ import org.junit.Test
 
 class TrackConversionTest {
     private val repository = TrackRepository(object : TrackDao {
+        override suspend fun backupIds(limit: Int): List<Long> = error("not used")
+        override suspend fun clearForRestore(): Unit = error("not used")
         override fun observeSummaries() = emptyFlow<List<TrackSummary>>()
         override suspend fun readTrackHead(id: Long): TrackReadHead? = error("Unexpected read")
         override suspend fun readTrackChunk(id: Long, start: Int, count: Int): String? = error("Unexpected chunk")

@@ -27,7 +27,7 @@ import com.mockrun.app.core.data.repository.VersionSyncStatus
 import com.mockrun.app.core.designsystem.*
 
 private enum class SettingsPage(val title: String) {
-    Home("设置"), Appearance("外观"), Updates("版本更新"), Diagnostics("设备与诊断")
+    Home("设置"), Appearance("外观"), Backup("备份与恢复"), Updates("版本更新"), Diagnostics("设备与诊断")
 }
 
 @Composable
@@ -72,6 +72,7 @@ fun SettingsScreen(
                             openAbout = { showAbout = true }
                         )
                         SettingsPage.Appearance -> AppearanceSettings()
+                        SettingsPage.Backup -> BackupSettings()
                         SettingsPage.Updates -> UpdateSettings()
                         SettingsPage.Diagnostics -> DiagnosticSettings()
                     }
@@ -122,6 +123,10 @@ private fun SettingsHome(
         }
         SettingsDivider()
         SettingsRow(Icons.Default.Folder, "路线库", "收藏路线、航点与 GPX 导入导出", openLibrary)
+        SettingsDivider()
+        SettingsRow(Icons.Default.Backup, "备份与恢复", "迁移收藏、轨迹、偏好与壁纸") {
+            navigate(SettingsPage.Backup)
+        }
     }
     AtlasSectionLabel("应用信息")
     AboutCard {
@@ -150,7 +155,7 @@ internal fun SettingsIcon(icon: ImageVector) {
 }
 
 @Composable
-private fun SettingsRow(icon: ImageVector, title: String, summary: String, onClick: () -> Unit) {
+internal fun SettingsRow(icon: ImageVector, title: String, summary: String, onClick: () -> Unit) {
     ListItem(
         modifier = Modifier.clickable(role = Role.Button, onClick = onClick),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),

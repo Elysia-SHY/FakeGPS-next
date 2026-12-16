@@ -40,6 +40,13 @@ data class TrackSummary(
 
 @Dao
 interface TrackDao {
+    // IDs only: never put the full track history into a single CursorWindow or List.
+    @Query("SELECT id FROM tracks ORDER BY id LIMIT :limit")
+    suspend fun backupIds(limit: Int): List<Long>
+
+    @Query("DELETE FROM tracks")
+    suspend fun clearForRestore()
+
 
     @Query(
         "SELECT id, name, distanceMeters, durationMs, avgSpeedKmh, avgCadenceSpm, stepCount, pointCount, startedAt, isClosed, isFavorite " +
