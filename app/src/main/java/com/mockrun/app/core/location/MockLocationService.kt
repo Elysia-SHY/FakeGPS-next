@@ -7,6 +7,7 @@ import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationManager
 import android.os.*
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.mockrun.app.MainActivity
@@ -103,6 +104,7 @@ class MockLocationService : Service() {
     private var currentMode: RouteMode = RouteMode.ONE_WAY
     @Volatile private var currentSessionId: Long = 0L
     private var userStopped: Boolean = false
+    private var foregroundReady = false
 
     // 通知节流：循环模式永不结束，每秒 notify 会整夜点亮息屏并耗电
     private var lastNotifyAt: Long = 0L
@@ -114,15 +116,25 @@ class MockLocationService : Service() {
         mockEngine = MockLocationEngine(this)
         createNotificationChannel()
         val notif = buildNotification("Fake GPS 模拟服务已就绪")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-        } else {
-            startForeground(NOTIFICATION_ID, notif)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            } else {
+                startForeground(NOTIFICATION_ID, notif)
+            }
+        } catch (_: SecurityException) {
+            userStopped = true
+            Diag.w(TAG, "Location foreground service not allowed")
+            Toast.makeText(this, "无法启动定位模拟。请在系统设置允许定位权限，再回到应用重试。", Toast.LENGTH_LONG).show()
+            stopSelf()
+            return
         }
+        foregroundReady = true
         acquireWakeLock()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!foregroundReady) return START_NOT_STICKY
         if (intent == null || intent.action == null) {
             // Service was resurrected by Android OS after being killed (START_STICKY)
             restorePersistedState()
@@ -338,7 +350,7 @@ class MockLocationService : Service() {
             savePointMockState(active = false)
             saveSimulationState(active = false)
         }
-        if (!stateRepo.isJoystickActive.value) {
+        if (foregroundReady && !stateRepo.isJoystickActive.value) {
             mockEngine.unregister()
             MockLocationEngine.forceCleanAllTestProviders(this)
         }
