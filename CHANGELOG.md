@@ -1,5 +1,10 @@
 # 更新日志 (Changelog)
 
+## [v2.7.5] - 2026-12-17
+
+- 路线模拟增加平滑起步、弯道减速和到站制动，巡航目标为 1–120 km/h。
+- 统一预计耗时和实际速度模型；恢复时从保存位置开始。
+
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范，版本命名采用 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)。
 
 > **AI 辅助构建声明**：本项目由 ChatGPT（OpenAI）、Claude（Anthropic）、Gemini（Google DeepMind）与 DeepSeek 4.1 Flash（DeepSeek）辅助构建，产出均经项目所有者审阅并在真机验证后合并。完整署名见 [AUTHORS.md](AUTHORS.md)。
