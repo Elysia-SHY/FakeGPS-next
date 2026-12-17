@@ -1,5 +1,6 @@
 package com.mockrun.app.feature.route
 
+import com.mockrun.app.core.data.SimParamStore
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -32,6 +33,7 @@ import com.mockrun.app.BuildConfig
 import com.mockrun.app.core.designsystem.*
 import com.mockrun.app.core.location.CadenceMode
 import com.mockrun.app.core.location.RootSuBridge
+import com.mockrun.app.core.location.RouteMotion
 import com.mockrun.app.core.location.SensorMockEngine
 import com.mockrun.app.domain.model.Route
 import com.mockrun.app.domain.model.RouteMode
@@ -57,8 +59,9 @@ fun RouteSimulationScreen(
     val sensorState by simulationViewModel.sensorState.collectAsState()
     val filterChipColors = appFilterChipColors()
 
-    var selectedSpeed by remember { mutableFloatStateOf(8f) }
-    var customSpeedInput by remember { mutableStateOf("8") }
+    var selectedSpeed by remember { mutableFloatStateOf(SimParamStore.loadSpeedKmh(context)) }
+    var customSpeedInput by remember { mutableStateOf(selectedSpeed.toString().removeSuffix(".0")) }
+    val validSpeedInput = customSpeedInput.toFloatOrNull()?.let(RouteMotion::validSpeed) == true
     var customCadenceInput by remember {
         mutableStateOf(
             sensorEngine.sensorState.value.customCadence
@@ -90,15 +93,17 @@ fun RouteSimulationScreen(
      *   最终可能变成 "125"。预设档位按钮与滑块才需要回写。
      */
     fun applySpeed(speed: Float, syncInputField: Boolean = true) {
+        if (!RouteMotion.validSpeed(speed)) return
         selectedSpeed = speed
+        SimParamStore.saveSpeedKmh(context, speed)
         if (syncInputField) {
             customSpeedInput = if (speed == speed.toInt().toFloat()) {
                 speed.toInt().toString()
             } else {
-                "%.1f".format(speed)
+                "%.1f".format(java.util.Locale.ROOT, speed)
             }
         }
-        if (simState.status is SimulationStatus.Running) {
+        if (simState.status is SimulationStatus.Running || simState.status is SimulationStatus.Paused) {
             simulationViewModel.setSpeed(context, speed)
         }
     }
@@ -154,8 +159,23 @@ fun RouteSimulationScreen(
         SectionCard {
             if (selectedRoute != null && (selectedRoute?.waypoints?.size ?: 0) >= 2) {
                 val r = selectedRoute!!
-                val totalDistanceKm = r.totalDistanceKm
-                val estTimeMinutes = (totalDistanceKm / selectedSpeed * 60).toInt()
+                val target = selectedSpeed
+                val eta by produceState<String>("计算中", r, target) {
+                    value = "计算中"
+                    kotlinx.coroutines.delay(120)
+                    val leg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        RouteMotion.estimate(r, target)
+                    }
+                    value = if (leg == null) "路线无效" else {
+                        val seconds = kotlin.math.ceil(leg.seconds).toLong()
+                        val label = when (leg.mode) {
+                            RouteMode.ONE_WAY -> "预计"
+                            RouteMode.PING_PONG -> "首程"
+                            RouteMode.LOOP -> "首圈"
+                        }
+                        "${"%.2f".format(leg.metres / 1000.0)} km · $label ${seconds / 60} 分 ${seconds % 60} 秒"
+                    }
+                }
 
                 ListItem(
                     leadingContent = {
@@ -179,7 +199,7 @@ fun RouteSimulationScreen(
                     },
                     supportingContent = {
                         Text(
-                            text = "共 ${r.waypoints.size} 个折点 · 总里程 ${"%.2f".format(totalDistanceKm)} km · 预计耗时约 $estTimeMinutes 分钟",
+                            text = "共 ${r.waypoints.size} 个折点 · $eta",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -282,7 +302,7 @@ fun RouteSimulationScreen(
                     listOf(
                         "已用时间" to simState.formattedElapsedTime,
                         "已跑里程" to "${"%.2f".format(simState.distanceTraveledMeters / 1000.0)} km",
-                        "当前配速" to "${"%.1f".format(simState.speedKmh)} km/h",
+                        "当前速度" to "${"%.1f".format(simState.currentSpeedKmh)} km/h",
                         "轮次" to if ((simState.route?.mode ?: RouteMode.ONE_WAY) == RouteMode.ONE_WAY) {
                             "--"
                         } else {
@@ -343,10 +363,11 @@ fun RouteSimulationScreen(
                 when (simState.status) {
                     is SimulationStatus.Idle, is SimulationStatus.Completed -> {
                         Button(
+                            enabled = !hasValidRoute || validSpeedInput,
                             onClick = {
                                 if (route != null && route.waypoints.size >= 2) {
                                     simulationViewModel.startSimulation(context, route, selectedSpeed)
-                                    Toast.makeText(context, "路线模拟已开启", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "正在启动路线模拟", Toast.LENGTH_SHORT).show()
                                 } else {
                                     showRoutePickerDialog = true
                                 }
@@ -410,6 +431,7 @@ fun RouteSimulationScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Button(
+                                enabled = validSpeedInput,
                                 onClick = { simulationViewModel.resumeSimulation(context) },
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = ButtonDefaults.buttonColors(
@@ -520,9 +542,9 @@ fun RouteSimulationScreen(
                 Spacer(Modifier.height(14.dp))
 
                 Slider(
-                    value = selectedSpeed.coerceIn(1f, 120f),
-                    onValueChange = { applySpeed(it) },
-                    valueRange = 1f..120f,
+                    value = selectedSpeed.coerceIn(SimParamStore.speedRange),
+                    onValueChange = { applySpeed(kotlin.math.round(it * 10) / 10f) },
+                    valueRange = SimParamStore.speedRange,
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary,
@@ -562,16 +584,17 @@ fun RouteSimulationScreen(
 
                 OutlinedTextField(
                     value = customSpeedInput,
+                    isError = !validSpeedInput,
                     onValueChange = {
                         customSpeedInput = it
                         // syncInputField = false：不要覆盖用户正在输入的文本
                         it.toFloatOrNull()?.let { spd ->
-                            if (spd > 0) applySpeed(spd, syncInputField = false)
+                            if (RouteMotion.validSpeed(spd)) applySpeed(spd, syncInputField = false)
                         }
                     },
                     supportingText = {
                         Text(
-                            "输入任意精确配速 (如 12.5)",
+                            "请输入 1–120 km/h，可输入小数",
                             style = MaterialTheme.typography.bodySmall
                         )
                     },
@@ -584,7 +607,7 @@ fun RouteSimulationScreen(
                             style = MaterialTheme.typography.labelMedium
                         )
                     },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.small

@@ -19,7 +19,9 @@ import com.mockrun.app.util.Diag
 import com.mockrun.app.util.logFailure
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.collect
+import com.mockrun.app.core.data.SimParamStore
+import com.mockrun.app.domain.model.SimulationStatus
 import javax.inject.Inject
 import kotlin.math.abs
 
@@ -94,12 +96,12 @@ class MockLocationService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
 
     private var currentRoute: Route? = null
-    private var currentSpeedKmh: Float = 8f
+    @Volatile private var currentSpeedKmh: Float = SimParamStore.DEFAULT_SPEED_KMH
     private var currentProgress: Float = 0f
     /** 绝对续跑位置（米，跨轮累计）。changeSpeed / seek / 复活全部按它续跑。 */
     private var currentDistanceMeters: Double = 0.0
     private var currentMode: RouteMode = RouteMode.ONE_WAY
-    private var currentSessionId: Long = 0L
+    @Volatile private var currentSessionId: Long = 0L
     private var userStopped: Boolean = false
 
     // 通知节流：循环模式永不结束，每秒 notify 会整夜点亮息屏并耗电
@@ -149,7 +151,7 @@ class MockLocationService : Service() {
                         runCatching { intent.getSerializableExtra(EXTRA_ROUTE) as? Route }.logFailure(TAG, "read EXTRA_ROUTE (legacy)").getOrNull()
                     }
                 }
-                val speed = intent.getFloatExtra(EXTRA_SPEED, 8f)
+                val speed = SimParamStore.restoredSpeedKmh(intent.getFloatExtra(EXTRA_SPEED, SimParamStore.DEFAULT_SPEED_KMH))
                 if (route != null) {
                     val notif = buildNotification("正在模拟: ${route.name} (${speed} km/h)")
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -234,7 +236,7 @@ class MockLocationService : Service() {
             val routeB64 = sp.getString(KEY_SAVED_ROUTE_B64, null)
             val savedRoute = routeB64?.let { deserializeRoute(it) } ?: currentRoute
             if (savedRoute != null) {
-                val speed = sp.getFloat(KEY_SIM_SPEED, currentSpeedKmh)
+                val speed = SimParamStore.restoredSpeedKmh(sp.getFloat(KEY_SIM_SPEED, currentSpeedKmh))
                 val mode = RouteMode.fromName(sp.getString(KEY_SIM_MODE, savedRoute.mode.name))
                 // 新格式按米续跑；只有旧版本写入的库才退回百分比折算（读一次就删，避免语义串台）
                 val legacyProgress = if (sp.contains(KEY_SIM_PROGRESS)) {
@@ -297,11 +299,10 @@ class MockLocationService : Service() {
         }
     }
 
-    private fun saveSimulationProgress(distanceMeters: Double, speed: Float, progressPercent: Float) {
+    private fun saveSimulationProgress(distanceMeters: Double, progressPercent: Float) {
         getSharedPreferences(PREFS_MOCK_SERVICE, Context.MODE_PRIVATE).edit().apply {
             putFloat(KEY_SIM_DISTANCE_M, distanceMeters.toFloat())
             putFloat(KEY_SIM_PROGRESS, progressPercent)   // 仅用于 UI 恢复显示，不再参与续跑
-            putFloat(KEY_SIM_SPEED, speed)
             apply()
         }
     }
@@ -365,11 +366,11 @@ class MockLocationService : Service() {
         savePointMockState(active = false)
         stateRepo.setPointMock(false)
 
-        val simRoute = route.copy(mode = mode)
+        val simRoute = route.copy(mode = effectiveRouteMode(route, mode))
         currentRoute = simRoute
         currentSpeedKmh = speedKmh
-        currentMode = mode
-        currentDistanceMeters = startDistanceMeters.coerceAtLeast(0.0)
+        currentMode = simRoute.mode
+        currentDistanceMeters = startDistanceMeters.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
         lastNotifyAt = 0L
         lastNotifiedPercent = -1f
 
@@ -382,10 +383,15 @@ class MockLocationService : Service() {
         // 先发布 active 配置，再决定是否注册 test provider：
         // 冷启动时 register() 读到的 isHookActive 必须已经是 true，否则会先给系统打上 mock 标记。
         com.mockrun.app.hook.HookStateBridge.setRouteSimulationMode(true)
-        simRoute.waypoints.firstOrNull()?.let { start ->
+        // A restored session starts at its saved position, never briefly at waypoint zero.
+        val startPoint = if (currentDistanceMeters == 0.0) simRoute.waypoints.firstOrNull() else {
+            RouteMotion.create(simRoute, speedKmh, currentDistanceMeters, currentMode, KinematicsEngine())
+                ?.sample()?.let { com.mockrun.app.domain.model.WayPoint(it.latitude, it.longitude, it.altitude) }
+        }
+        startPoint?.let { start ->
             com.mockrun.app.hook.HookStateBridge.update(
                 this, true, start.latitude, start.longitude,
-                alt = 20.0, spd = speedKmh
+                alt = start.altitude, spd = 0f
             )
         }
         if (!mockEngine.isRegistered() && !mockEngine.register(forceProvider = !hasHardwareFix)) {
@@ -398,11 +404,11 @@ class MockLocationService : Service() {
 
         saveSimulationState(
             active = true, route = simRoute, speed = speedKmh,
-            distanceMeters = currentDistanceMeters, mode = mode
+            distanceMeters = currentDistanceMeters, mode = currentMode
         )
         stateRepo.onSimulationStarted(simRoute, speedKmh)
 
-        launchSimulationLoop(sessionId, simRoute, speedKmh, currentDistanceMeters, mode)
+        launchSimulationLoop(sessionId, simRoute, speedKmh, currentDistanceMeters, currentMode)
     }
 
     private fun launchSimulationLoop(
@@ -415,17 +421,21 @@ class MockLocationService : Service() {
         simulationJob?.cancel()
         simulationJob = serviceScope.launch {
             var completed = false
-            simulator.simulateRoute(route, speedKmh, startDistanceMeters, mode).collectLatest { point ->
-                if (sessionId != currentSessionId || !isActive) return@collectLatest
+            simulator.simulateRoute(
+                route, speedKmh, startDistanceMeters, mode,
+                targetSpeedKmh = { currentSpeedKmh },
+                clockMs = SystemClock::elapsedRealtime
+            ).collect { point ->
+                if (sessionId != currentSessionId || !isActive) return@collect
                 injectLocation(point)
+                if (sessionId != currentSessionId || !isActive) return@collect
                 currentProgress = point.progressPercent
                 currentDistanceMeters = point.distanceTraveled
                 stateRepo.onLocationUpdate(point)
                 val dynamicSpeedKmh = point.speed * 3.6f
-                sensorEngine.updateTick(dynamicSpeedKmh, 1.0f)
+                sensorEngine.updateTick(dynamicSpeedKmh, point.motionSeconds)
                 saveSimulationProgress(
                     distanceMeters = point.distanceTraveled,
-                    speed = currentSpeedKmh,
                     progressPercent = point.progressPercent
                 )
                 if (shouldRefreshNotification(point.progressPercent)) {
@@ -474,6 +484,7 @@ class MockLocationService : Service() {
     }
 
     private fun pauseSimulation() {
+        if (stateRepo.currentState.status != SimulationStatus.Running) return
         currentSessionId++
         simulationJob?.cancel()
         sensorEngine.updateTick(0f, 0f)
@@ -482,6 +493,7 @@ class MockLocationService : Service() {
     }
 
     private fun resumeSimulation() {
+        if (stateRepo.currentState.status != SimulationStatus.Paused) return
         val route = currentRoute ?: return
         val sessionId = ++currentSessionId
         stateRepo.onSimulationStarted(route, currentSpeedKmh)
@@ -507,23 +519,37 @@ class MockLocationService : Service() {
     }
 
     private fun changeSpeed(newSpeedKmh: Float) {
+        if (currentRoute == null || !RouteMotion.validSpeed(newSpeedKmh)) return
+        // Keep the current position, acceleration and any turnaround wait intact.
         currentSpeedKmh = newSpeedKmh
         stateRepo.setSpeed(newSpeedKmh)
-        val route = currentRoute ?: return
-        val sessionId = ++currentSessionId
-        launchSimulationLoop(sessionId, route, newSpeedKmh, currentDistanceMeters, currentMode)
+        getSharedPreferences(PREFS_MOCK_SERVICE, Context.MODE_PRIVATE).edit()
+            .putFloat(KEY_SIM_SPEED, newSpeedKmh).apply()
     }
 
     /** 按绝对距离续跑；进度条与旧广播都折算到米之后走这里。 */
     private fun seekToDistance(distanceMeters: Double) {
         val route = currentRoute ?: return
-        currentDistanceMeters = distanceMeters.coerceAtLeast(0.0)
+        if (!distanceMeters.isFinite()) return
+        val target = distanceMeters.coerceAtLeast(0.0)
+        if (stateRepo.currentState.status == SimulationStatus.Paused) {
+            val preview = RouteMotion.create(route, currentSpeedKmh, target, currentMode, KinematicsEngine())
+                ?.sample() ?: return
+            currentDistanceMeters = preview.distanceTraveled
+            currentProgress = preview.progressPercent
+            stateRepo.onLocationUpdate(preview)
+            saveSimulationProgress(currentDistanceMeters, currentProgress)
+            updateNotification("模拟已暂停 (进度: ${(currentProgress * 100).toInt()}%)")
+            return
+        }
+        currentDistanceMeters = target
         val sessionId = ++currentSessionId
         launchSimulationLoop(sessionId, route, currentSpeedKmh, currentDistanceMeters, currentMode)
     }
 
-    private fun setRouteMode(mode: RouteMode) {
+    private fun setRouteMode(requested: RouteMode) {
         val route = currentRoute
+        val mode = route?.let { effectiveRouteMode(it, requested) } ?: requested
         currentMode = mode
         if (route == null) {
             Diag.i(TAG, "运行方式切换为 $mode（当前无路线，仅记录）")

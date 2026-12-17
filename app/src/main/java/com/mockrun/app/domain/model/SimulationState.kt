@@ -32,7 +32,9 @@ data class SimulationState(
     val startTimeMs: Long? = null,
     val pausedElapsedMs: Long = 0L,
     /** 折返/环形模式下的当前轮次（从 0 开始）；单程模式恒为 0。 */
-    val lapIndex: Int = 0
+    val lapIndex: Int = 0,
+    /** Instantaneous route speed. speedKmh is the selected cruise target. */
+    val currentSpeedKmh: Float = 0f
 ) {
     val formattedElapsedTime: String
         get() {

@@ -1,4 +1,5 @@
 package com.mockrun.app.feature.map.tabs
+import com.mockrun.app.core.data.SimParamStore
 import androidx.compose.material3.MaterialTheme
 import com.mockrun.app.core.designsystem.AppSemanticColors
 
@@ -196,7 +197,7 @@ fun RouteConfigDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("自定义模拟配速", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                        Text("目标速度", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                         Text(
                             text = "${"%.1f".format(speedVal)} km/h",
                             fontWeight = FontWeight.Bold,
@@ -207,14 +208,19 @@ fun RouteConfigDialog(
                     Slider(
                         value = speedVal,
                         onValueChange = {
-                            speedVal = it
-                            onSpeedChange(it)
+                            speedVal = (it * 10).roundToInt() / 10f
+                            onSpeedChange(speedVal)
                         },
-                        valueRange = 1f..80f,
+                        valueRange = SimParamStore.speedRange,
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.primary,
                             activeTrackColor = MaterialTheme.colorScheme.primary
                         )
+                    )
+                    Text(
+                        "1–120 km/h · 起步、转弯和到站时会自动调整速度",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 

@@ -1,5 +1,6 @@
 package com.mockrun.app.feature.map
 
+import com.mockrun.app.core.data.SimParamStore
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -668,8 +669,8 @@ fun RoadRouteDialog(
             Slider(
                 value = speedSliderValue,
                 onValueChange = { speedSliderValue = it },
-                valueRange = 1f..120f,
-                steps = 119,
+                valueRange = SimParamStore.speedRange,
+                steps = (SimParamStore.MAX_SPEED_KMH - SimParamStore.MIN_SPEED_KMH).toInt() - 1,
                 colors = SliderDefaults.colors(
                     thumbColor = MaterialTheme.colorScheme.primary,
                     activeTrackColor = MaterialTheme.colorScheme.primary,
@@ -762,6 +763,7 @@ fun RoadRouteDialog(
                                     name = "沿路规划 (${result.mode.label} ${"%.1f".format(result.distanceKm)}km)",
                                     waypoints = result.waypoints
                                 )
+                                SimParamStore.saveSpeedKmh(context, speedSliderValue)
                                 simulationViewModel.startSimulation(context, route, speedSliderValue)
                                 onDismissRequest()
                                 Toast.makeText(context, "已开启沿真实道路模拟运动！", Toast.LENGTH_SHORT).show()

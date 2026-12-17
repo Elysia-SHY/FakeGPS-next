@@ -1813,7 +1813,9 @@ fun MapScreen(
                 selectedSpeed = speed
                 // 每次调整都实时落盘，下次冷启动直接恢复。
                 SimParamStore.saveSpeedKmh(context, speed)
-                if (simState.status is com.mockrun.app.domain.model.SimulationStatus.Running) {
+                if (simState.status is com.mockrun.app.domain.model.SimulationStatus.Running ||
+                    simState.status is com.mockrun.app.domain.model.SimulationStatus.Paused
+                ) {
                     simulationViewModel.setSpeed(context, speed)
                 }
             },

@@ -9,6 +9,7 @@ import com.mockrun.app.domain.model.WayPoint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -120,16 +121,18 @@ class SimulationStateRepository @Inject constructor() {
     }
 
     fun onLocationUpdate(point: SimulatedPoint) {
-        val cur = _state.value
-        val runElapsed = cur.startTimeMs?.let { System.currentTimeMillis() - it } ?: 0L
-        _state.value = cur.copy(
-            currentWayPoint = WayPoint(point.latitude, point.longitude, point.altitude),
-            progressPercent = point.progressPercent,
-            distanceTraveledMeters = point.distanceTraveled,
-            elapsedTimeMs = cur.pausedElapsedMs + runElapsed,
-            bearing = point.bearing,
-            lapIndex = point.lapIndex
-        )
+        _state.update { cur ->
+            val runElapsed = cur.startTimeMs?.let { System.currentTimeMillis() - it } ?: 0L
+            cur.copy(
+                currentWayPoint = WayPoint(point.latitude, point.longitude, point.altitude),
+                progressPercent = point.progressPercent,
+                distanceTraveledMeters = point.distanceTraveled,
+                elapsedTimeMs = cur.pausedElapsedMs + runElapsed,
+                bearing = point.bearing,
+                currentSpeedKmh = if (cur.status == SimulationStatus.Running) point.speed * 3.6f else 0f,
+                lapIndex = point.lapIndex
+            )
+        }
     }
 
     fun onPaused(progressPercent: Float) {
@@ -137,6 +140,7 @@ class SimulationStateRepository @Inject constructor() {
         val runElapsed = cur.startTimeMs?.let { System.currentTimeMillis() - it } ?: 0L
         _state.value = cur.copy(
             status = SimulationStatus.Paused,
+            currentSpeedKmh = 0f,
             progressPercent = progressPercent,
             pausedElapsedMs = cur.pausedElapsedMs + runElapsed,
             startTimeMs = null
@@ -147,6 +151,7 @@ class SimulationStateRepository @Inject constructor() {
     fun onSimulationCompleted() {
         _state.value = _state.value.copy(
             status = SimulationStatus.Completed,
+            currentSpeedKmh = 0f,
             progressPercent = 1f
         )
         _activeMode.value = MockSimulationMode.NONE
@@ -167,7 +172,7 @@ class SimulationStateRepository @Inject constructor() {
     }
 
     fun setSpeed(speedKmh: Float) {
-        _state.value = _state.value.copy(speedKmh = speedKmh)
+        _state.update { it.copy(speedKmh = speedKmh) }
     }
 
     /**

@@ -16,5 +16,9 @@ data class SimulatedPoint(
     val distanceTraveled: Double = 0.0,
     val isCompleted: Boolean = false,
     /** 已完成的轮数，从 0 开始。折返模式下每个单程 +1。 */
-    val lapIndex: Int = 0
+    val lapIndex: Int = 0,
+    /** Active seconds integrated since the previous sample. Zero on initial/seek/resume. */
+    val deltaSeconds: Float = 0f,
+    /** Portion of deltaSeconds actually spent moving; excludes turnaround waits. */
+    val motionSeconds: Float = deltaSeconds
 )

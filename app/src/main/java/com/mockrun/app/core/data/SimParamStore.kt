@@ -19,7 +19,12 @@ object SimParamStore {
 
     const val DEFAULT_SPEED_KMH = 8f
     const val MIN_SPEED_KMH = 1f
-    const val MAX_SPEED_KMH = 80f
+    const val MAX_SPEED_KMH = 120f
+    val speedRange = MIN_SPEED_KMH..MAX_SPEED_KMH
+
+    /** Old service snapshots accepted arbitrary positive speeds, even above the old 80 km/h ceiling. */
+    internal fun restoredSpeedKmh(speed: Float): Float =
+        if (speed.isFinite() && speed > 0f) speed.coerceIn(speedRange) else DEFAULT_SPEED_KMH
 
     fun loadSpeedKmh(context: Context): Float =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)

@@ -12,6 +12,21 @@ import org.junit.Test
 
 class SimulationStateRepositoryTest {
 
+    @Test fun targetSpeedIsIndependentOfActualMotion() {
+        val state = SimulationStateRepository()
+        state.onSimulationStarted(route, 120f)
+        val sample = com.mockrun.app.domain.model.SimulatedPoint(0.0, 0.0, speed = 10f)
+        state.onLocationUpdate(sample)
+        state.setSpeed(100f)
+        assertEquals(100f, state.currentState.speedKmh)
+        assertEquals(36f, state.currentState.currentSpeedKmh)
+        state.onPaused(0f)
+        state.setSpeed(115f)
+        assertEquals(SimulationStatus.Paused, state.currentState.status)
+        assertEquals(0f, state.currentState.currentSpeedKmh)
+        assertEquals(115f, state.currentState.speedKmh)
+    }
+
     private val route = Route(
         name = "test route",
         waypoints = listOf(

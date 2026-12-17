@@ -1175,8 +1175,8 @@ fun RouteBottomPanel(
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 RouteMetric(
-                                    label = "当前配速",
-                                    value = "%.1f".format(simState.speedKmh),
+                                    label = "当前速度",
+                                    value = "%.1f".format(simState.currentSpeedKmh),
                                     unit = "km/h",
                                     tint = if (isPaused) AppSemanticColors.current.warning else AppSemanticColors.current.success,
                                     modifier = Modifier.weight(1f)
