@@ -793,7 +793,7 @@ internal fun DiagnosticSettings() {
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "LSPosed 作用域先勾选「系统框架 (system)」和系统定位服务（Android/小米/OPPO fused provider）；需要分流、Mock 隐藏或步频/计步的目标应用，还必须单独勾选。仅系统框架不保证 OEM fused 或目标应用生效。",
+                        text = "作用域由 LSPosed 管理器保存。部分系统的「一体化位置信息」没有可单独选择的进程，勾选后可能消失。请以管理器显示为准；环境采集无需勾选此项。",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f)
                     )

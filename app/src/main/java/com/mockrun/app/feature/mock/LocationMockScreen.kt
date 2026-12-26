@@ -734,20 +734,20 @@ fun LocationMockScreen(
                     Md3SettingRow(
                         title = "LSPosed 系统框架",
                         subtitle = if (isLsposedHookActive) {
-                            "system_server 框架拦截 · 运行中；系统定位服务与目标应用仍需加入 scope"
+                            "已检测到模块信号；具体作用域请在 LSPosed 管理器中查看"
                         } else {
-                            "模块未激活 · 请在 LSPosed 中勾选系统框架、系统定位服务和目标应用并重启手机"
+                            "尚未检测到模块信号；可在 LSPosed 管理器中检查模块状态"
                         },
                         icon = Icons.Default.Build,
                         tone = if (isLsposedHookActive) Md3Tone.TERTIARY else Md3Tone.NEUTRAL,
-                        trailingText = if (isLsposedHookActive) "已接管系统框架" else "未勾选",
+                        trailingText = if (isLsposedHookActive) "已检测到" else "未检测到",
                         showChevron = true,
                         onClick = {
                             val lsposedIntent = context.packageManager.getLaunchIntentForPackage("org.lsposed.manager")
                             if (lsposedIntent != null) {
                                 context.startActivity(lsposedIntent)
                             } else {
-                                Toast.makeText(context, "请在 LSPosed 管理器中勾选本模块、【系统框架】以及目标应用，并软重启", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, "请打开 LSPosed 管理器，查看本模块的状态与作用域", Toast.LENGTH_LONG).show()
                             }
                         }
                     )

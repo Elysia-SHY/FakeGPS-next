@@ -65,8 +65,27 @@ class SettingsScreenTest {
             compose.onNodeWithText("版本更新").performClick()
             compose.onNodeWithContentDescription("刷新同步").assertIsDisplayed()
             compose.onNodeWithContentDescription("返回设置").performClick()
-            compose.onNodeWithText("设备与诊断").performClick()
-            compose.onNodeWithText("设备型号").assertIsDisplayed()
+            compose.onNodeWithText("诊断与日志").performClick()
+            compose.onNodeWithText("最近一次 BLE 采集").assertIsDisplayed()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("蓝牙：", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("查看诊断报告").performScrollTo().performClick()
+            compose.onNodeWithText("诊断报告预览").assertIsDisplayed()
+            compose.onNodeWithText("复制").performClick()
+            compose.runOnIdle {
+                val cm = activity.getSystemService(android.content.ClipboardManager::class.java)
+                val clip = requireNotNull(cm?.primaryClip)
+                val report = clip.getItemAt(0).text.toString()
+                assertTrue(report.startsWith("FakeGPS-next · 环境采集诊断"))
+                assertTrue(report.contains("AppOps"))
+                assertTrue(!report.contains("LSPosed") && !report.contains("设备型号"))
+                assertTrue(clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+            }
+            compose.onNodeWithText("保存文本").assertHasClickAction()
+            compose.onNodeWithText("附上本应用可见的 LSPosed 状态").assertIsOff()
+            compose.onNodeWithText("关闭").performClick()
+            compose.onNodeWithText("设备型号").performScrollTo().assertIsDisplayed()
             compose.runOnIdle { activity.onBackPressedDispatcher.onBackPressed() }
             compose.onNodeWithText("路线库").performClick()
             compose.runOnIdle { assertTrue(libraryOpened) }

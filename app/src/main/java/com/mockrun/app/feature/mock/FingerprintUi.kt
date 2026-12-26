@@ -135,7 +135,7 @@ fun CaptureFeedback.Companion.from(
             id = id,
             severity = FeedbackSeverity.PARTIAL,
             title = "已保存，但有 $failedStates 类数据源未能正常采集",
-            detail = "带「缓存数据 / 权限被拒 / 开关关闭 / 超时 / 失败 / 不支持」标注的来源" +
+            detail = "查看下方各项的具体状态；未成功的来源" +
                 "没有取到真实数据，回放时这部分环境会缺失。",
             saved = true,
             sourceLines = lines
@@ -176,7 +176,18 @@ private fun buildSourceLines(fp: EnvironmentFingerprint): List<String> = buildLi
         sourceLine(
             "蓝牙", fp.ble.size, null,
             fp.bleState,
-            fp.bleScanError?.let { "扫描失败 code=$it" }
+            fp.bleScanError?.let { code ->
+                val reason = when (code) {
+                    1 -> "同一扫描已在运行"
+                    2 -> "系统注册失败"
+                    3 -> "扫描服务内部错误"
+                    4 -> "硬件不支持本次配置"
+                    5 -> "扫描资源不足"
+                    6 -> "请求过于频繁，请稍后重试"
+                    else -> "未知扫描错误"
+                }
+                "$reason (code=$code)"
+            }
         )
     )
     add(sourceLine("配对", fp.bonded.size, null, fp.bondedState, null))
@@ -219,6 +230,10 @@ private fun buildEmptyReasons(fp: EnvironmentFingerprint): String {
         "配对" to fp.bondedState
     ).forEach { (name, stateName) ->
         when (SourceState.fromName(stateName)) {
+            SourceState.ACCESS_RESTRICTED -> reasons.add("$name：已授权但系统限制访问，请查看诊断")
+            SourceState.LOCATION_OFF -> reasons.add("$name：系统定位开关关闭")
+            SourceState.SCANNER_UNAVAILABLE -> reasons.add("$name：扫描服务不可用，请检查蓝牙开关")
+            SourceState.NO_BROADCAST -> reasons.add("$name：本次窗口内未收到可用广播")
             SourceState.PERMISSION_DENIED -> reasons.add("$name：权限被拒")
             SourceState.RADIO_OFF -> reasons.add("$name：无线电开关关闭")
             SourceState.TIMEOUT -> reasons.add("$name：扫描超时")

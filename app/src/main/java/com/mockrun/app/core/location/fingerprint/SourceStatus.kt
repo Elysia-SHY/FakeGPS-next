@@ -24,6 +24,13 @@ enum class SourceState(val label: String) {
     /** 缺少所需权限（Wi-Fi 扫描需位置权限；BLE 扫描需 BLUETOOTH_SCAN + 位置权限） */
     PERMISSION_DENIED("权限被拒"),
 
+    /** 公开 API 抛出 SecurityException，但运行时授权复查仍为已授予。 */
+    ACCESS_RESTRICTED("系统限制访问"),
+
+    LOCATION_OFF("系统定位已关闭"),
+    SCANNER_UNAVAILABLE("扫描服务不可用"),
+    NO_BROADCAST("未收到广播"),
+
     /** 对应无线电开关关闭（Wi-Fi 关闭 / 蓝牙关闭） */
     RADIO_OFF("开关关闭"),
 

@@ -27,7 +27,7 @@ import com.mockrun.app.core.data.repository.VersionSyncStatus
 import com.mockrun.app.core.designsystem.*
 
 private enum class SettingsPage(val title: String) {
-    Home("设置"), Appearance("外观"), Backup("备份与恢复"), Updates("版本更新"), Diagnostics("设备与诊断")
+    Home("设置"), Appearance("外观"), Backup("备份与恢复"), Updates("版本更新"), Diagnostics("诊断与日志")
 }
 
 @Composable
@@ -74,7 +74,11 @@ fun SettingsScreen(
                         SettingsPage.Appearance -> AppearanceSettings()
                         SettingsPage.Backup -> BackupSettings()
                         SettingsPage.Updates -> UpdateSettings()
-                        SettingsPage.Diagnostics -> DiagnosticSettings()
+                        SettingsPage.Diagnostics -> {
+                            CaptureDiagnosticCard()
+                            AtlasSectionLabel("设备信息 · 仅本页显示")
+                            DiagnosticSettings()
+                        }
                     }
                 }
             }
@@ -132,7 +136,7 @@ private fun SettingsHome(
     AboutCard {
         SettingsRow(Icons.Default.SystemUpdate, "版本更新", update) { navigate(SettingsPage.Updates) }
         SettingsDivider()
-        SettingsRow(Icons.Default.PhoneAndroid, "设备与诊断", "系统版本、处理器架构与构建信息") {
+        SettingsRow(Icons.Default.PhoneAndroid, "诊断与日志", "查看、复制或保存脱敏的环境采集报告") {
             navigate(SettingsPage.Diagnostics)
         }
         SettingsDivider()

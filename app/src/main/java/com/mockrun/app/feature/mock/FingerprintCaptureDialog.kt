@@ -1,5 +1,21 @@
 package com.mockrun.app.feature.mock
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.mockrun.app.core.location.fingerprint.BleCapturePolicy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -84,6 +100,28 @@ fun FingerprintCaptureDialog(
     val coordOk = latOk && lonOk
     val canConfirm = nameOk && coordOk
 
+    // Ask only from this foreground, user-initiated capture, never on app start.
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    fun permissionsNeeded(): List<String> = BleCapturePolicy.requestForCapture(
+        Build.VERSION.SDK_INT,
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE),
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH)
+    ) { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+    var missing by remember { mutableStateOf(permissionsNeeded()) }
+    var attempted by rememberSaveable { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        missing = permissionsNeeded() // Inspect actual grants, also after a partial or dismissed request.
+        attempted = true
+    }
+    DisposableEffect(lifecycle, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) missing = permissionsNeeded()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+
     AlertDialog(
         onDismissRequest = onDismissRequest,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -102,6 +140,28 @@ fun FingerprintCaptureDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                if (missing.isNotEmpty()) {
+                    val needsLocation = Manifest.permission.ACCESS_FINE_LOCATION in missing
+                    val needsNearby = Manifest.permission.BLUETOOTH_SCAN in missing || Manifest.permission.BLUETOOTH_CONNECT in missing
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = listOfNotNull(
+                            if (needsLocation) "精确位置：用于记录此地点的无线环境。" else null,
+                            if (needsNearby) "附近设备：用于 BLE 扫描及读取已配对设备。" else null
+                        ).joinToString("\n"),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (attempted) {
+                        TextButton(onClick = {
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", context.packageName, null)))
+                        }) { Text("在系统设置中查看权限") }
+                    }
+                    TextButton(enabled = canConfirm, onClick = {
+                        if (canConfirm) onConfirm(name, lat!!, lon!!)
+                    }) { Text("仅采集已授权的来源") }
+                }
 
                 if (localMockActive) {
                     Spacer(Modifier.height(10.dp))
@@ -261,9 +321,14 @@ fun FingerprintCaptureDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { if (canConfirm) onConfirm(name, lat!!, lon!!) },
+                onClick = {
+                    val now = permissionsNeeded()
+                    missing = now
+                    if (now.isNotEmpty()) launcher.launch(now.toTypedArray())
+                    else if (canConfirm) onConfirm(name, lat!!, lon!!)
+                },
                 enabled = canConfirm
-            ) { Text("开始采集") }
+            ) { Text(if (missing.isEmpty()) "开始采集" else "申请采集权限") }
         },
         dismissButton = {
             TextButton(onClick = onDismissRequest) { Text("取消") }

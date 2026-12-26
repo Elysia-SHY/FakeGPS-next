@@ -239,7 +239,10 @@ class FingerprintStoreTest {
         for (st in SourceState.entries) {
             assertTrue("${st.name} 缺少 label", st.label.isNotBlank())
         }
-        assertEquals(8, SourceState.entries.size)
+        // Persisted status names must stay readable as new outcomes are added.
+        for (legacy in listOf("OK", "OK_EMPTY", "STALE_CACHE", "PERMISSION_DENIED", "RADIO_OFF", "TIMEOUT", "FAILED", "UNSUPPORTED")) {
+            assertEquals(legacy, SourceState.fromName(legacy)?.name)
+        }
     }
 
     @Test

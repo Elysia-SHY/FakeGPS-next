@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.wifi.ScanResult as WifiScanResult
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -27,6 +28,7 @@ import android.telephony.CellSignalStrengthNr
 import android.telephony.TelephonyManager
 import com.mockrun.app.util.Diag
 import com.mockrun.app.util.logFailure
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -518,137 +520,121 @@ class FingerprintCollector(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     private suspend fun collectBle(): Source<BleBeacon> = withContext(Dispatchers.IO) {
-        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
-            ?: return@withContext Source(emptyList(), 0, SourceState.UNSUPPORTED)
-
-        if (!adapter.isEnabled) {
-            Diag.w(TAG, "Bluetooth off — BLE fingerprint will be empty")
-            return@withContext Source(emptyList(), 0, SourceState.RADIO_OFF)
+        fun missingScan() = BleCapturePolicy.scanPermissions(Build.VERSION.SDK_INT).any { !granted(it) }
+        var stage = BleStage.PERMISSIONS
+        fun finish(result: BleCaptureResult): Source<BleBeacon> {
+            val event = result.result.let {
+                if (it.state == SourceState.OK || it.state == SourceState.NO_BROADCAST)
+                    it.copy(discoveredCount = result.discovered)
+                else it
+            }
+            BleCaptureTrace.record(event)
+            // Never write peer addresses, payload, exception text or user-entered fingerprint IDs here.
+            Diag.i(TAG, "BLE stage=${event.stage} state=${event.state} code=${event.code ?: "-"}")
+            return Source(result.items, result.discovered, event.state, scanError = event.code)
         }
+        fun stopped(state: SourceState) = finish(BleCaptureResult(BleObservation(stage, state)))
+        try {
+            stage = BleStage.HARDWARE
+            if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) {
+                return@withContext stopped(SourceState.UNSUPPORTED)
+            }
+            stage = BleStage.PERMISSIONS
+            if (missingScan()) return@withContext stopped(SourceState.PERMISSION_DENIED)
+            stage = BleStage.HARDWARE
+            val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+                ?: return@withContext stopped(SourceState.UNSUPPORTED)
+            stage = BleStage.LOCATION_SWITCH
+            if (context.getSystemService(LocationManager::class.java)?.isLocationEnabled == false) {
+                return@withContext stopped(SourceState.LOCATION_OFF)
+            }
+            // Keep the existing explicit Bluetooth-on boundary. AOSP may expose a
+            // BLE-only scanner even when the public Bluetooth switch is off.
+            // Read the public state without pre-gating on optional CONNECT; if an OEM
+            // denies that call, return the actual restriction rather than attempting a scan.
+            stage = BleStage.RADIO
+            if (!adapter.isEnabled) return@withContext stopped(SourceState.RADIO_OFF)
+            stage = BleStage.SCANNER
+            val scanner = adapter.bluetoothLeScanner
+                ?: return@withContext stopped(SourceState.SCANNER_UNAVAILABLE)
+            val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+            val driver = object : BleScanDriver {
+                private var callback: ScanCallback? = null
+                override fun start(sink: BleSink) {
+                    val cb = object : ScanCallback() {
+                        override fun onScanResult(callbackType: Int, result: BleScanResult) {
+                            try {
+                                val addr = result.device?.address ?: return
+                                val rec = result.scanRecord
+                                sink.found(BleBeacon(
+                                    address = addr, name = rec?.deviceName, rssi = result.rssi,
+                                    scanRecordHex = rec?.bytes?.joinToString("") { "%02x".format(it) }.orEmpty(),
+                                    txPower = result.txPower, primaryPhy = result.primaryPhy
+                                ))
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (e: RuntimeException) {
+                                sink.callbackException(e is SecurityException)
+                            }
+                        }
+                        override fun onBatchScanResults(results: MutableList<BleScanResult>) {
+                            results.forEach { onScanResult(ScanSettings.CALLBACK_TYPE_ALL_MATCHES, it) }
+                        }
+                        override fun onScanFailed(errorCode: Int) = sink.failed(errorCode)
+                    }
+                    callback = cb
+                    scanner.startScan(emptyList(), settings, cb)
+                }
 
-        // 按 SDK 版本预检真实权限，而不是等 startScan 抛 SecurityException 再静默变空
-        val missing = missingBlePermissions()
-        if (missing.isNotEmpty()) {
-            Diag.w(TAG, "BLE scan blocked: missing ${missing.joinToString(", ")}")
-            return@withContext Source(emptyList(), 0, SourceState.PERMISSION_DENIED)
-        }
-
-        val scanner = adapter.bluetoothLeScanner
-            ?: return@withContext Source(emptyList(), 0, SourceState.UNSUPPORTED)
-
-        val found = java.util.Collections.synchronizedMap(LinkedHashMap<String, BleBeacon>())
-        val failureCode = AtomicInteger(-1)
-
-        val cb = object : ScanCallback() {
-            override fun onScanResult(callbackType: Int, result: BleScanResult) {
-                val addr = result.device?.address ?: return
-                val rec = result.scanRecord
-                // 同一 MAC 多次上报，保留 RSSI 最强的那次
-                val existing = found[addr]
-                if (existing == null || result.rssi > existing.rssi) {
-                    found[addr] = BleBeacon(
-                        address = addr,
-                        name = rec?.deviceName,
-                        rssi = result.rssi,
-                        scanRecordHex = rec?.bytes?.joinToString("") { "%02x".format(it) } ?: "",
-                        txPower = result.txPower,
-                        primaryPhy = result.primaryPhy
-                    )
+                override fun stop() {
+                    callback?.let { scanner.stopScan(it) }
                 }
             }
-
-            override fun onBatchScanResults(results: MutableList<BleScanResult>) {
-                results.forEach { onScanResult(ScanSettings.CALLBACK_TYPE_ALL_MATCHES, it) }
-            }
-
-            override fun onScanFailed(errorCode: Int) {
-                // 以前只写日志，errorCode 被丢掉，UI 只能看到「蓝牙 0」
-                failureCode.set(errorCode)
-                Diag.w(TAG, "BLE scan failed, code=$errorCode")
-            }
+            finish(scanBleWindow(driver, MAX_BLE, BLE_SCAN_MS, ::missingScan))
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (e: RuntimeException) {
+            val missing = missingScan() || (stage == BleStage.RADIO && !granted(BleCapturePolicy.pairedPermission(Build.VERSION.SDK_INT)))
+            stopped(if (e is SecurityException) BleCapturePolicy.afterSecurityFailure(missing) else SourceState.FAILED)
         }
-
-        val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-            .build()
-
-        return@withContext try {
-            scanner.startScan(emptyList(), settings, cb)
-            delay(BLE_SCAN_MS)
-            val items = found.values.sortedByDescending { it.rssi }.take(MAX_BLE)
-            val err = failureCode.get().takeIf { it >= 0 }
-            val state = when {
-                err != null -> SourceState.FAILED
-                items.isEmpty() -> SourceState.OK_EMPTY
-                else -> SourceState.OK
-            }
-            Source(items, discovered = found.size, state = state, scanError = err)
-        } catch (e: SecurityException) {
-            Diag.w(TAG, "BLE scan needs BLUETOOTH_SCAN / location permission", e)
-            Source(emptyList(), 0, SourceState.PERMISSION_DENIED)
-        } finally {
-            // 无论成功、失败还是异常，都必须停扫，否则扫描会一直挂着耗电
-            runCatching { scanner.stopScan(cb) }
-                .logFailure(TAG, "stopScan BLE", Diag.Level.DEBUG)
-        }
-    }
-
-    /** 列出当前 SDK 下扫描 BLE 真正缺少的权限。 */
-    private fun missingBlePermissions(): List<String> {
-        val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // Android 12+：BLUETOOTH_SCAN 是扫描的硬前提；
-            // 本应用未声明 neverForLocation，因此位置权限同样是硬前提。
-            listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.ACCESS_FINE_LOCATION)
-        } else {
-            listOf(
-                Manifest.permission.BLUETOOTH,
-                Manifest.permission.BLUETOOTH_ADMIN,
-                Manifest.permission.ACCESS_FINE_LOCATION
-            )
-        }
-        return needed.filter { !granted(it) }
     }
 
     // ---------------------------------------------------------------- 已配对
 
     @SuppressLint("MissingPermission")
     private fun collectBonded(): Source<BondedDevice> {
-        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
-            ?: return Source(emptyList(), 0, SourceState.UNSUPPORTED)
-
-        // 蓝牙关闭时明确报 RADIO_OFF，而不是和「确实没有配对设备」混成同一个 0
-        if (!adapter.isEnabled) {
-            Diag.w(TAG, "Bluetooth off — bonded device list unavailable")
-            return Source(emptyList(), 0, SourceState.RADIO_OFF)
+        val required = BleCapturePolicy.pairedPermission(Build.VERSION.SDK_INT)
+        if (!granted(required)) return Source(emptyList(), 0, SourceState.PERMISSION_DENIED)
+        return try {
+            val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+                ?: return Source(emptyList(), 0, SourceState.UNSUPPORTED)
+            if (!adapter.isEnabled) return Source(emptyList(), 0, SourceState.RADIO_OFF)
+            var optionalReadFailures = 0
+            fun <T> optional(fallback: T, read: () -> T): T = try {
+                read()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (e: RuntimeException) {
+                // Preserve a legitimately read entry if only optional metadata is unavailable.
+                // Stop entirely on actual permission revocation.
+                if (!granted(required)) throw SecurityException("Bluetooth permission revoked")
+                optionalReadFailures++
+                fallback
+            }
+            val items = adapter.bondedDevices?.map { d ->
+                BondedDevice(address = d.address.orEmpty(),
+                    name = optional<String?>(null) { d.name },
+                    majorClass = optional(0) { d.bluetoothClass?.majorDeviceClass ?: 0 })
+            } ?: return Source(emptyList(), 0, SourceState.FAILED)
+            if (!granted(required)) return Source(emptyList(), 0, SourceState.PERMISSION_DENIED)
+            if (optionalReadFailures > 0) Diag.w(TAG, "Paired devices: optional metadata unavailable")
+            Source(items, items.size, if (items.isEmpty()) SourceState.OK_EMPTY else SourceState.OK)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (e: RuntimeException) {
+            val state = if (e is SecurityException) BleCapturePolicy.afterSecurityFailure(!granted(required)) else SourceState.FAILED
+            Diag.w(TAG, "Paired devices: $state")
+            Source(emptyList(), 0, state)
         }
-
-        val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            listOf(Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            listOf(Manifest.permission.BLUETOOTH)
-        }
-        val missing = needed.filter { !granted(it) }
-        if (missing.isNotEmpty()) {
-            Diag.w(TAG, "bonded devices blocked: missing ${missing.joinToString(", ")}")
-            return Source(emptyList(), 0, SourceState.PERMISSION_DENIED)
-        }
-
-        val devices = runCatching { adapter.bondedDevices }
-            .logFailure(TAG, "read BluetoothAdapter.getBondedDevices()")
-            .getOrNull()
-            ?: return Source(emptyList(), 0, SourceState.FAILED)
-
-        val items = devices.map { d ->
-            BondedDevice(
-                address = d.address ?: "",
-                name = runCatching { d.name }.getOrNull(),
-                majorClass = runCatching { d.bluetoothClass?.majorDeviceClass ?: 0 }.getOrDefault(0)
-            )
-        }
-        return Source(
-            items,
-            discovered = items.size,
-            state = if (items.isEmpty()) SourceState.OK_EMPTY else SourceState.OK
-        )
     }
 }

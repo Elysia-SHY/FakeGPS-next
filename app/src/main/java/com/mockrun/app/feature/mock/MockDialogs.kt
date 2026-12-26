@@ -46,13 +46,13 @@ fun UsageGuideDialog(
             ) {
                 Column {
                     Text(
-                        "【LSPosed 勾选「系统框架」+ 目标应用】",
+                        "【LSPosed 作用域】",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        "请在 LSPosed 作用域中勾选【系统框架 (Android 系统)】、【系统定位服务】（如 com.android.location.fused / com.xiaomi.location.fused / com.oplus.location，按设备实际存在的选）；如果要对某个目标应用生效（位置分流、Mock 隐藏、步频/计步），还必须把该目标应用本身也勾选。只勾系统框架时，OEM fused 链路和目标应用侧可能仍读真实值或收不到合成传感器。",
+                        "推荐项供参考，当前用户实际勾选了哪些应用，请在 LSPosed 管理器中查看。部分系统的「一体化位置信息」没有可单独选择的进程，管理器可能会移除该项，无需反复勾选。不同系统的定位组件可能不同。此选项与本应用扫描附近蓝牙设备无关。",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -60,13 +60,13 @@ fun UsageGuideDialog(
 
                 Column {
                     Text(
-                        "【彻底关闭 Wi-Fi 与蓝牙硬件扫描】",
+                        "【环境采集的系统权限】",
                         style = MaterialTheme.typography.titleMedium,
                         color = AppSemanticColors.current.warning
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        "高版本系统即使关闭 Wi-Fi，仍会允许周边基站与探针进行后台硬件定位扫描。请前往系统【设置 - 定位服务 - 提高精确度】，彻底关闭「Wi-Fi 扫描」和「蓝牙扫描」。",
+                        "环境采集通过 Android 的 Wi-Fi、基站和蓝牙接口工作。请在采集时按系统提示授权；扫描蓝牙设备前，请确认蓝牙已打开。无需为了排查采集问题修改 LSPosed 作用域、关闭系统扫描或授予 Root。",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
