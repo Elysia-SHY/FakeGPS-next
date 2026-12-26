@@ -1,6 +1,7 @@
 package com.mockrun.app.feature.settings
 
 import com.mockrun.app.core.location.fingerprint.SourceState
+import com.mockrun.app.util.JournalSnapshot
 
 /** Data minimization by construction. Never add platform exception text, scan results, a
  * fingerprint, package inventory, a device name, an identifier or coordinates to this model. */
@@ -10,7 +11,9 @@ internal enum class Grant(val title: String) {
 
 internal enum class PermissionField(val title: String) {
     FINE("精确位置"), COARSE("大致位置"), SCAN("附近设备 · 扫描"),
-    CONNECT("附近设备 · 连接"), LEGACY_BT("旧版蓝牙"), LEGACY_ADMIN("旧版蓝牙管理")
+    CONNECT("附近设备 · 连接"), LEGACY_BT("旧版蓝牙"), LEGACY_ADMIN("旧版蓝牙管理"),
+    NOTIFICATIONS("通知"), ACTIVITY("身体活动"), PHONE("电话状态"), WIFI_STATE("Wi-Fi 状态"),
+    MOCK_LOCATION("模拟位置（AppOps）")
 }
 
 internal enum class OpMode(val title: String) {
@@ -77,19 +80,30 @@ internal data class CaptureDiagnostics(
     val location: SwitchStatus,
     val ownModule: ModuleObservation,
     val systemHeartbeat: ModuleObservation,
-    val events: List<CaptureAttempt>
+    val events: List<CaptureAttempt>,
+    val journal: JournalSnapshot = JournalSnapshot(emptyList(), true, true),
+    val wifi: SwitchStatus = SwitchStatus.UNKNOWN,
+    val network: SwitchStatus = SwitchStatus.UNKNOWN,
+    val overlay: SwitchStatus = SwitchStatus.UNKNOWN,
+    val batteryExemption: SwitchStatus = SwitchStatus.UNKNOWN,
+    val installPermission: SwitchStatus = SwitchStatus.UNKNOWN
 ) {
     val lastBle: CaptureAttempt? get() = events.lastOrNull()
 
     // The screen, clipboard and SAF file all use the same formatter. Clipboard/export omit
     // module activity unless explicitly included. Nothing is automatically stored or uploaded.
     fun render(includeModule: Boolean = false) = buildString {
-        appendLine("FakeGPS-next · 环境采集诊断 v1")
+        appendLine("FakeGPS-next · 通用应用诊断 v2")
         appendLine("应用版本码：$versionCode  |  Android API：$sdk")
         appendLine()
         appendLine("【当前状态】")
         appendLine("蓝牙开关：${adapter.title}")
         appendLine("系统定位开关：${location.title}")
+        appendLine("Wi-Fi 开关：${wifi.title}")
+        appendLine("网络已验证：${network.title}")
+        appendLine("悬浮窗权限：${overlay.title}")
+        appendLine("电池优化豁免：${batteryExemption.title}")
+        appendLine("安装未知应用权限：${installPermission.title}")
         for (p in permissions) {
             append(p.field.title); append("："); append(p.grant.title)
             if (p.appOp != OpMode.NOT_APPLICABLE) { append("（AppOps："); append(p.appOp.title); append("）") }
@@ -100,12 +114,14 @@ internal data class CaptureDiagnostics(
         val recent = events.takeLast(6)
         if (recent.isEmpty()) append("暂无记录；请先回到功能页复现环境采集，再返回此页。")
         else append(recent.mapIndexed { index, result -> "${index + 1}. ${result.safeLine()}" }.joinToString("\n"))
-        if (includeModule) {
+        if (includeModule && !journal.privacyProtected) {
             appendLine(); appendLine()
             appendLine("【LSPosed · 本应用可见的信号】")
             appendLine("本应用进程模块信号：${ownModule.title}")
             appendLine("最近系统模块心跳：${systemHeartbeat.title}")
             append("具体作用域请以框架管理器为准。")
         }
+        appendLine(); appendLine()
+        append(journal.render(includeModule && !journal.privacyProtected))
     }
 }

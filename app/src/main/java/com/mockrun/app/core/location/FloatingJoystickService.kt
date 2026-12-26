@@ -21,6 +21,7 @@ import com.mockrun.app.domain.model.SimulationState
 import com.mockrun.app.domain.model.SimulationStatus
 import com.mockrun.app.domain.model.WayPoint
 import com.mockrun.app.util.Diag
+import com.mockrun.app.util.DiagnosticJournal
 import com.mockrun.app.util.logFailure
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.*
@@ -77,6 +78,7 @@ class FloatingJoystickService : Service() {
     private var joystickDistanceMeters: Double = 0.0
 
     override fun onCreate() {
+        DiagnosticJournal.mark("FloatingJoystick", "摇杆服务启动", "REQUESTED")
         super.onCreate()
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -214,7 +216,7 @@ class FloatingJoystickService : Service() {
         // ForegroundServiceStartNotAllowedException，而它发生在 onCreate 里，无法被调用方捕获。
         //
         // 用户主动点「停止」时走的是 stopSelf 路径，不受此处影响。
-        android.util.Log.d("FloatingJoystickService", "onTaskRemoved: user dismissed task, stopping for real")
+        Diag.d(TAG, "onTaskRemoved: user dismissed task, stopping for real")
         stopSelf()
     }
 
@@ -778,6 +780,7 @@ class FloatingJoystickService : Service() {
     }
 
     override fun onDestroy() {
+        DiagnosticJournal.mark("FloatingJoystick", "摇杆服务销毁", "REQUESTED")
         super.onDestroy()
         serviceScope.cancel()
         stateRepo.setJoystickActive(false)

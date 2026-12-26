@@ -10,6 +10,7 @@
 # Keep Gson serialized model classes
 -keep class com.mockrun.app.domain.model.** { *; }
 -keepattributes Signature
+-keepattributes SourceFile,LineNumberTable
 -keepattributes *Annotation*
 
 # Keep Gson TypeToken generic signatures.

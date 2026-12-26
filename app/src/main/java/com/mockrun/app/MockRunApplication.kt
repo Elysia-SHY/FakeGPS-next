@@ -3,6 +3,7 @@
 import android.app.Application
 import com.mockrun.app.core.location.RootSuBridge
 import com.mockrun.app.util.Diag
+import com.mockrun.app.util.DiagnosticJournal
 import com.mockrun.app.util.logFailure
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -14,6 +15,7 @@ import org.osmdroid.config.Configuration
 class MockRunApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        DiagnosticJournal.initialize(this)
         // OSMDroid requires setting a user agent string to avoid tile download rejection
         Configuration.getInstance().userAgentValue = packageName
 

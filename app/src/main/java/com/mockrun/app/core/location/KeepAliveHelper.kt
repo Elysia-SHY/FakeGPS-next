@@ -49,7 +49,7 @@ object KeepAliveHelper {
             context.startActivity(intent)
             true
         } catch (e: Exception) {
-            Log.w(TAG, "Failed direct REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, fallback to settings", e)
+            Diag.w(TAG, "Failed direct REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, fallback to settings", e)
             try {
                 val fallbackIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -74,7 +74,7 @@ object KeepAliveHelper {
             context.startActivity(intent)
             true
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to open app details", e)
+            Diag.e(TAG, "Failed to open app details", e)
             false
         }
     }
@@ -159,9 +159,9 @@ object KeepAliveHelper {
             } else {
                 alarmManager?.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerTime, pendingIntent)
             }
-            Log.d(TAG, "Scheduled service resurrection for ${serviceClass.simpleName} in 500ms")
+            Diag.d(TAG, "Scheduled service resurrection for ${serviceClass.simpleName} in 500ms")
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to schedule resurrection alarm: ${e.message}")
+            Diag.w(TAG, "Failed to schedule resurrection alarm", e)
         }
     }
 

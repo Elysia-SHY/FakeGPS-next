@@ -14,6 +14,7 @@ import androidx.core.content.FileProvider
 import com.mockrun.app.BuildConfig
 import com.mockrun.app.core.data.version.VersionComparator
 import com.mockrun.app.util.Diag
+import com.mockrun.app.util.DiagnosticJournal
 import com.mockrun.app.util.logFailure
 import kotlinx.coroutines.*
 import org.json.JSONObject
@@ -185,9 +186,16 @@ object VersionSyncManager {
             _status.value = VersionSyncStatus.Checking
         }
 
+        DiagnosticJournal.mark(TAG, "开始检查更新", "REQUESTED")
         val result = withContext(Dispatchers.IO) {
             fetchRelease()
         }
+        DiagnosticJournal.mark(TAG, "检查更新完成", when (result) {
+            is VersionSyncStatus.UpToDate -> "UP_TO_DATE"
+            is VersionSyncStatus.HasUpdate -> "UPDATE_AVAILABLE"
+            is VersionSyncStatus.Error -> "FAILED"
+            else -> "UNKNOWN"
+        })
 
         lastCheckTime = now
         withContext(Dispatchers.Main) {
@@ -522,6 +530,7 @@ object VersionSyncManager {
 
     fun startDownload(context: Context, info: RemoteReleaseInfo) {
         if (_downloadStatus.value is DownloadStatus.Downloading) return
+        DiagnosticJournal.mark(TAG, "更新下载开始", "REQUESTED")
 
         downloadJob?.cancel()
         downloadJob = CoroutineScope(Dispatchers.IO).launch {
@@ -604,6 +613,7 @@ object VersionSyncManager {
                         // 2) 核对签名：只接受本应用签名密钥签发的 APK。
                         if (!isApkSignedBySameCertificate(context, tempFile)) {
                             tempFile.delete()
+                            DiagnosticJournal.mark(TAG, "更新下载签名拒绝", "FAILED")
                             _downloadStatus.value = DownloadStatus.Error(
                                 "安装包签名校验失败：该文件并非由本应用的签名密钥签发，已拒绝安装"
                             )
@@ -613,6 +623,7 @@ object VersionSyncManager {
                         if (targetFile.exists()) targetFile.delete()
                         tempFile.renameTo(targetFile)
                         downloadSuccess = true
+                        DiagnosticJournal.mark(TAG, "更新下载校验通过", "OK")
                         _downloadStatus.value = DownloadStatus.Success(targetFile)
                         break
                     } else {
@@ -630,6 +641,7 @@ object VersionSyncManager {
             }
 
             if (!downloadSuccess && isActive) {
+                DiagnosticJournal.mark(TAG, "更新下载失败", "FAILED")
                 _downloadStatus.value = DownloadStatus.Error(lastError)
             }
         }

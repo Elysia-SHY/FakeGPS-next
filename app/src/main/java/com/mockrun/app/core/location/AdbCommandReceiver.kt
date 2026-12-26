@@ -41,7 +41,7 @@ class AdbCommandReceiver : BroadcastReceiver() {
         try {
             ContextCompat.startForegroundService(context, serviceIntent)
         } catch (e: Exception) {
-            e.printStackTrace()
+            com.mockrun.app.util.Diag.e("AdbCommandReceiver", "调试指令处理异常", e)
         }
     }
 }

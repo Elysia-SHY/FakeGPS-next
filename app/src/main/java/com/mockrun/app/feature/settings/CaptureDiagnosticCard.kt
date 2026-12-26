@@ -32,6 +32,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mockrun.app.core.designsystem.AtlasSectionLabel
+import com.mockrun.app.util.DiagnosticJournal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -89,6 +90,10 @@ internal fun CaptureDiagnosticCard(files: DiagnosticFileExport = viewModel()) {
     var snapshot by remember { mutableStateOf<CaptureDiagnostics?>(null) }
     var preview by remember { mutableStateOf<CaptureDiagnostics?>(null) }
     var includeModule by rememberSaveable { mutableStateOf(false) }
+    var privacyOn by remember { mutableStateOf(DiagnosticJournal.privacyProtected) }
+    var showPrivacyConfirm by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) revision++ }
         owner.lifecycle.addObserver(observer)
@@ -98,6 +103,51 @@ internal fun CaptureDiagnosticCard(files: DiagnosticFileExport = viewModel()) {
         snapshot = withContext(Dispatchers.IO) { CaptureDiagnosticsReader.read(app) }
     }
     val save = rememberLauncherForActivityResult(LocalDiagnosticDocument) { files.finish(app, it) }
+    AtlasSectionLabel("通用应用日志")
+    AboutCard {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().toggleable(value = privacyOn, role = Role.Checkbox, onValueChange = { checked ->
+                if (!checked) showPrivacyConfirm = true
+                else {
+                    DiagnosticJournal.setPrivacyProtected(true); privacyOn = true
+                    includeModule = false; preview = null; revision++
+                }
+            }), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = privacyOn, onCheckedChange = null)
+                Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                    Text("保护隐私（不生成敏感日志）", style = MaterialTheme.typography.titleSmall)
+                    Text(if (privacyOn) "只记录结构化事件、异常类别与调用点" else "已允许本次会话记录可选原始细节",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text("覆盖定位与路线、环境采集、权限、录制、备份、更新、设置及应用错误。最近脱敏日志会跨进程重启保留；关闭保护后的原始细节仅在本次会话内存保留。",
+                style = MaterialTheme.typography.bodySmall)
+            Text("本机最近 ${snapshot?.journal?.entries?.size ?: 0} 条（最多 ${DiagnosticJournal.CAPACITY} 条）",
+                style = MaterialTheme.typography.bodySmall)
+            Row {
+                TextButton(onClick = { revision++ }) { Text("刷新日志") }
+                TextButton(onClick = { showClearConfirm = true }) { Text("清空通用日志") }
+            }
+        }
+    }
+    if (showPrivacyConfirm) AlertDialog(
+        onDismissRequest = { showPrivacyConfirm = false },
+        title = { Text("关闭隐私保护？") },
+        text = { Text("关闭后，后续本应用日志可能包含位置、文件路径或应用信息等敏感内容。原始细节仅在本次会话内存，不自动上传；再次勾选或重启会清除这些原始细节。分享前请仔细预览。可能的凭据仍会过滤。") },
+        confirmButton = { TextButton(onClick = {
+            DiagnosticJournal.setPrivacyProtected(false); privacyOn = false; showPrivacyConfirm = false; revision++
+        }) { Text("关闭保护") } },
+        dismissButton = { TextButton(onClick = { showPrivacyConfirm = false }) { Text("取消") } }
+    )
+    if (showClearConfirm) AlertDialog(
+        onDismissRequest = { showClearConfirm = false }, title = { Text("清空通用日志？") },
+        text = { Text("仅删除通用诊断日志，不删除路线、收藏或环境指纹。") },
+        confirmButton = { TextButton(onClick = {
+            showClearConfirm = false; preview = null
+            scope.launch { withContext(Dispatchers.IO) { DiagnosticJournal.clear() }; revision++ }
+        }) { Text("清空") } },
+        dismissButton = { TextButton(onClick = { showClearConfirm = false }) { Text("取消") } }
+    )
     AtlasSectionLabel("环境采集")
     AboutCard {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -114,20 +164,24 @@ internal fun CaptureDiagnosticCard(files: DiagnosticFileExport = viewModel()) {
             TextButton(onClick = { revision++ }) { Text("刷新状态") }
         }
         SettingsDivider()
-        SettingsRow(Icons.Default.Description, "查看诊断报告", "预览脱敏内容后，可复制或保存文本") {
-            snapshot?.let { includeModule = false; preview = it }
+        SettingsRow(Icons.Default.Description, "查看诊断报告", "预览通用日志及环境采集信息，可复制或保存文本") {
+            scope.launch {
+                includeModule = false
+                preview = withContext(Dispatchers.IO) { CaptureDiagnosticsReader.read(app) }
+            }
         }
     }
     preview?.let { data ->
-        val text = remember(data, includeModule) { data.render(includeModule) }
+        val text = remember(data, includeModule) { data.render(includeModule && !data.journal.privacyProtected) }
         AlertDialog(
             onDismissRequest = { preview = null },
             title = { Text("诊断报告预览") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("下方是复制或导出的全部内容。报告在本机生成，不含精确坐标、设备标识、周边设备标识或原始系统日志；保存位置由你选择。",
+                    Text(if (data.journal.privacyProtected) "下方为脱敏报告。仅结构化事件和可公开核对的调用信息，不含精确坐标、设备标识、周边设备标识或原始系统日志。"
+                        else "此报告可能包含敏感的本应用原始日志细节。请认真预览，勿上传至公开平台；不包含完整系统日志。",
                         style = MaterialTheme.typography.bodySmall)
-                    Row(Modifier.fillMaxWidth().toggleable(value = includeModule, role = Role.Checkbox,
+                    if (!data.journal.privacyProtected) Row(Modifier.fillMaxWidth().toggleable(value = includeModule, role = Role.Checkbox,
                         onValueChange = { includeModule = it }),
                         verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = includeModule, onCheckedChange = null)
@@ -136,7 +190,7 @@ internal fun CaptureDiagnosticCard(files: DiagnosticFileExport = viewModel()) {
                     }
                     HorizontalDivider()
                     SelectionContainer { Text(text, style = MaterialTheme.typography.bodySmall) }
-                    Text("AppOps 是系统策略快照；扫描失败请看最近一次 BLE 记录。报告不会自动发给开发者。",
+                    Text("AppOps 是系统策略快照；可结合通用日志定位其他故障，报告不会自动发给开发者。",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },

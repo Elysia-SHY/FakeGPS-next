@@ -17,6 +17,7 @@ import com.mockrun.app.domain.model.Route
 import com.mockrun.app.domain.model.RouteMode
 import com.mockrun.app.domain.model.SimulatedPoint
 import com.mockrun.app.util.Diag
+import com.mockrun.app.util.DiagnosticJournal
 import com.mockrun.app.util.logFailure
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.*
@@ -142,6 +143,17 @@ class MockLocationService : Service() {
         }
 
         val action = intent.action ?: return START_STICKY
+
+        val operation = when (action) {
+            ACTION_START -> "路线启动请求"
+            ACTION_PAUSE -> "路线暂停请求"
+            ACTION_RESUME -> "路线继续请求"
+            ACTION_STOP -> "路线停止请求"
+            ACTION_START_POINT_MOCK -> "单点启动请求"
+            ACTION_STOP_POINT_MOCK -> "单点停止请求"
+            else -> null
+        }
+        operation?.let { DiagnosticJournal.mark(TAG, it, "REQUESTED") }
 
         // 录制必须读取真实 GPS；开始或恢复任何模拟前先把已采轨迹正常保存。
         if (TrackRecordState.isRecording.value && action in setOf(
@@ -409,6 +421,7 @@ class MockLocationService : Service() {
         if (!mockEngine.isRegistered() && !mockEngine.register(forceProvider = !hasHardwareFix)) {
             com.mockrun.app.hook.HookStateBridge.update(this, false)
             com.mockrun.app.hook.HookStateBridge.setRouteSimulationMode(false)
+            DiagnosticJournal.mark(TAG, "定位服务注册失败", "PERMISSION_DENIED")
             stateRepo.onError("权限不足：请在手机【开发者选项】中将 Fake GPS 设为「模拟位置信息应用」")
             stopSelf()
             return
@@ -419,6 +432,7 @@ class MockLocationService : Service() {
             distanceMeters = currentDistanceMeters, mode = currentMode
         )
         stateRepo.onSimulationStarted(simRoute, speedKmh)
+        DiagnosticJournal.mark(TAG, "路线服务状态已启动", "OK")
 
         launchSimulationLoop(sessionId, simRoute, speedKmh, currentDistanceMeters, currentMode)
     }
@@ -501,6 +515,7 @@ class MockLocationService : Service() {
         simulationJob?.cancel()
         sensorEngine.updateTick(0f, 0f)
         stateRepo.onPaused(currentProgress)
+        DiagnosticJournal.mark(TAG, "路线已暂停", "OK")
         updateNotification("模拟已暂停 (进度: ${(currentProgress * 100).toInt()}%)")
     }
 
@@ -509,6 +524,7 @@ class MockLocationService : Service() {
         val route = currentRoute ?: return
         val sessionId = ++currentSessionId
         stateRepo.onSimulationStarted(route, currentSpeedKmh)
+        DiagnosticJournal.mark(TAG, "路线已恢复", "OK")
         launchSimulationLoop(sessionId, route, currentSpeedKmh, currentDistanceMeters, currentMode)
     }
 
@@ -527,6 +543,7 @@ class MockLocationService : Service() {
         com.mockrun.app.hook.HookStateBridge.update(this, false)
         CoordinateConverter.flushRealLocation(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
+        DiagnosticJournal.mark(TAG, "路线停止清理已执行", "OK")
         stopSelf()
     }
 
@@ -618,6 +635,7 @@ class MockLocationService : Service() {
         com.mockrun.app.hook.HookStateBridge.update(this, true, lat, lon)
         if (!mockEngine.isRegistered() && !mockEngine.register(forceProvider = !hasHardwareFix)) {
             com.mockrun.app.hook.HookStateBridge.update(this, false, lat, lon)
+            DiagnosticJournal.mark(TAG, "定位服务注册失败", "PERMISSION_DENIED")
             stateRepo.onError("权限不足：请在手机【开发者选项】中将 Fake GPS 设为「模拟位置信息应用」")
             stopSelf()
             return
@@ -625,6 +643,7 @@ class MockLocationService : Service() {
 
         savePointMockState(active = true, lat = lat, lon = lon)
         stateRepo.setPointMock(true, com.mockrun.app.domain.model.WayPoint(lat, lon))
+        DiagnosticJournal.mark(TAG, "单点服务状态已启动", "OK")
         stateRepo.updateJoystickLocation(lat, lon)
         val notif = buildNotification("单点虚拟定位已生效: ${"%.4f".format(lat)}, ${"%.4f".format(lon)}")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -705,6 +724,7 @@ class MockLocationService : Service() {
             MockLocationEngine.forceCleanAllTestProviders(this)
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
+        DiagnosticJournal.mark(TAG, "单点停止清理已执行", "OK")
         stopSelf()
     }
 

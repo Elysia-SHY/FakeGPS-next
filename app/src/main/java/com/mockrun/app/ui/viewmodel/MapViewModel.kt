@@ -12,6 +12,7 @@ import com.mockrun.app.domain.model.Route
 import com.mockrun.app.domain.model.RouteMode
 import com.mockrun.app.domain.model.WayPoint
 import com.mockrun.app.util.Diag
+import com.mockrun.app.util.DiagnosticJournal
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
@@ -513,11 +514,13 @@ class MapViewModel @Inject constructor(
         onFailure: ((String) -> Unit)? = null,
         onParsed: ((Int) -> Unit)? = null
     ) {
+        DiagnosticJournal.mark(TAG, "GPX 导入开始", "REQUESTED")
         val resolver = context.applicationContext.contentResolver
         invalidateDraftRequests(clearRoadResult = false)
         val request = draftGate.next()
         fun fail(message: String, count: Int = 0) {
             if (!draftGate.isLatest(request)) return
+            DiagnosticJournal.mark(TAG, "GPX 导入完成", "FAILED", count)
             if (onFailure != null) onFailure(message) else onParsed?.invoke(count)
         }
         importJob = viewModelScope.launch {
@@ -619,6 +622,7 @@ class MapViewModel @Inject constructor(
         }
         rememberReplacedDraft(previous)
         setDraft(route.copy(id = id), route.waypoints)
+        DiagnosticJournal.mark(TAG, "GPX 导入完成", "OK", route.waypoints.size)
         selection.onParsed?.invoke(route.waypoints.size)
     }
 

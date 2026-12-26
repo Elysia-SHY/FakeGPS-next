@@ -102,25 +102,23 @@ object Diag {
     fun w(tag: String, msg: String, t: Throwable? = null) = emit(Level.WARN, tag, msg, t)
     fun e(tag: String, msg: String, t: Throwable? = null) = emit(Level.ERROR, tag, msg, t)
 
+    internal fun failure(level: Level, tag: String, operation: String, t: Throwable) =
+        emit(level, tag, "$operation failed", t)
+
     private fun emit(level: Level, tag: String, msg: String, t: Throwable?) {
         try {
             if (level.ordinal < minLevel.ordinal) return
             if (!bucketFor(tag).tryAcquire(System.currentTimeMillis())) return
 
-            val line = buildString {
-                append('[').append(tag).append("] ").append(msg)
-                if (t != null) {
-                    append(" :: ").append(t.javaClass.simpleName)
-                    t.message?.let { append(": ").append(it) }
-                }
-            }
+            // Raw runtime strings are not written to logcat or LSPosed logs, even with
+            // detailed in-app recording enabled. The app process alone owns the local journal.
+            val line = DiagnosticJournal.capture(tag, msg, level.name, t)
 
             when (level) {
                 Level.DEBUG -> Log.d(LOGCAT_TAG, line)
                 Level.INFO -> Log.i(LOGCAT_TAG, line)
                 Level.WARN -> Log.w(LOGCAT_TAG, line)
-                // Throwable overload keeps the stack trace where logcat can render it.
-                Level.ERROR -> Log.e(LOGCAT_TAG, line, t)
+                Level.ERROR -> Log.e(LOGCAT_TAG, line)
             }
 
             // Mirror into the Xposed log when the framework is present, so hook-side
@@ -163,13 +161,7 @@ object Diag {
  *     .getOrNull()
  * ```
  */
-fun <T> Result<T>.logFailure(tag: String, what: String, level: Diag.Level = Diag.Level.WARN): Result<T> {    onFailure { t ->
-        when (level) {
-            Diag.Level.DEBUG -> Diag.d(tag, "$what failed")
-            Diag.Level.INFO -> Diag.i(tag, "$what failed")
-            Diag.Level.WARN -> Diag.w(tag, "$what failed", t)
-            Diag.Level.ERROR -> Diag.e(tag, "$what failed", t)
-        }
-    }
+fun <T> Result<T>.logFailure(tag: String, what: String, level: Diag.Level = Diag.Level.WARN): Result<T> {
+    onFailure { t -> Diag.failure(level, tag, what, t) }
     return this
 }

@@ -66,25 +66,35 @@ class SettingsScreenTest {
             compose.onNodeWithContentDescription("刷新同步").assertIsDisplayed()
             compose.onNodeWithContentDescription("返回设置").performClick()
             compose.onNodeWithText("诊断与日志").performClick()
-            compose.onNodeWithText("最近一次 BLE 采集").assertIsDisplayed()
+            compose.onNodeWithText("保护隐私（不生成敏感日志）").performScrollTo().assertIsOn()
+            compose.onNodeWithText("最近一次 BLE 采集").performScrollTo().assertIsDisplayed()
             compose.waitUntil(5_000) {
                 compose.onAllNodesWithText("蓝牙：", substring = true).fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithText("查看诊断报告").performScrollTo().performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("诊断报告预览").fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onNodeWithText("诊断报告预览").assertIsDisplayed()
             compose.onNodeWithText("复制").performClick()
             compose.runOnIdle {
                 val cm = activity.getSystemService(android.content.ClipboardManager::class.java)
                 val clip = requireNotNull(cm?.primaryClip)
                 val report = clip.getItemAt(0).text.toString()
-                assertTrue(report.startsWith("FakeGPS-next · 环境采集诊断"))
+                assertTrue(report.startsWith("FakeGPS-next · 通用应用诊断"))
                 assertTrue(report.contains("AppOps"))
+                assertTrue(report.contains("通用应用日志"))
                 assertTrue(!report.contains("LSPosed") && !report.contains("设备型号"))
                 assertTrue(clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
             }
             compose.onNodeWithText("保存文本").assertHasClickAction()
-            compose.onNodeWithText("附上本应用可见的 LSPosed 状态").assertIsOff()
+            compose.onNodeWithText("附上本应用可见的 LSPosed 状态").assertDoesNotExist()
             compose.onNodeWithText("关闭").performClick()
+            compose.onNodeWithText("保护隐私（不生成敏感日志）").performScrollTo().assertIsOn().performClick()
+            compose.onNodeWithText("关闭隐私保护？").assertIsDisplayed()
+            compose.onNodeWithText("关闭保护").performClick()
+            compose.onNodeWithText("保护隐私（不生成敏感日志）").assertIsOff().performClick()
+            compose.onNodeWithText("保护隐私（不生成敏感日志）").assertIsOn()
             compose.onNodeWithText("设备型号").performScrollTo().assertIsDisplayed()
             compose.runOnIdle { activity.onBackPressedDispatcher.onBackPressed() }
             compose.onNodeWithText("路线库").performClick()

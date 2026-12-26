@@ -27,6 +27,7 @@ import android.telephony.CellInfoWcdma
 import android.telephony.CellSignalStrengthNr
 import android.telephony.TelephonyManager
 import com.mockrun.app.util.Diag
+import com.mockrun.app.util.DiagnosticJournal
 import com.mockrun.app.util.logFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -136,12 +137,17 @@ class FingerprintCollector(private val context: Context) {
         originLon: Double,
         originSource: String = "MANUAL"
     ): EnvironmentFingerprint = withContext(Dispatchers.IO) {
+        DiagnosticJournal.mark(TAG, "开始环境采集", "REQUESTED")
         val real = ensureRealState()
 
         val wifi = collectWifi()
+        DiagnosticJournal.mark(TAG, "采集 Wi-Fi", wifi.state.name, wifi.discovered)
         val cells = collectCells()
+        DiagnosticJournal.mark(TAG, "采集基站", cells.state.name, cells.discovered)
         val ble = collectBle()
+        DiagnosticJournal.mark(TAG, "采集 BLE", ble.state.name, ble.discovered)
         val bonded = collectBonded()
+        DiagnosticJournal.mark(TAG, "采集已配对设备", bonded.state.name, bonded.discovered)
         val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
 
         EnvironmentFingerprint(
@@ -529,6 +535,10 @@ class FingerprintCollector(private val context: Context) {
                 else it
             }
             BleCaptureTrace.record(event)
+            DiagnosticJournal.mark(TAG, "BLE 阶段 ${event.stage.name}", event.state.name, event.discoveredCount)
+            event.code?.let { code ->
+                DiagnosticJournal.mark(TAG, if (code in 1..6) "BLE 回调码 $code" else "BLE 未知回调码", event.state.name)
+            }
             // Never write peer addresses, payload, exception text or user-entered fingerprint IDs here.
             Diag.i(TAG, "BLE stage=${event.stage} state=${event.state} code=${event.code ?: "-"}")
             return Source(result.items, result.discovered, event.state, scanError = event.code)

@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.mockrun.app.util.DiagnosticJournal
 import com.mockrun.app.core.data.backup.BackupFailure
 import com.mockrun.app.core.data.backup.BackupPreview
 import com.mockrun.app.core.data.backup.BackupRepository
@@ -52,6 +53,7 @@ internal class BackupViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun pickerFailed() {
+        DiagnosticJournal.mark("BackupViewModel", "备份文件选择器未打开", "FAILED")
         state = BackupUi.Message("无法打开文件选择器", "请确认系统文件管理器可用，再重试。")
     }
 
@@ -85,12 +87,20 @@ internal class BackupViewModel(app: Application) : AndroidViewModel(app) {
     private fun runOperation(label: String, errorTitle: String, action: suspend () -> BackupUi) {
         if (state is BackupUi.Busy) return
         state = BackupUi.Busy(label)
+        val operations = when (errorTitle) {
+            "备份未完成" -> "备份导出开始" to "备份导出结束"
+            "无法读取备份" -> "备份校验开始" to "备份校验结束"
+            else -> "备份恢复开始" to "备份恢复结束"
+        }
+        DiagnosticJournal.mark("BackupViewModel", operations.first, "REQUESTED")
         viewModelScope.launch {
             state = try {
-                action()
+                action().also { DiagnosticJournal.mark("BackupViewModel", operations.second, "OK") }
             } catch (e: CancellationException) {
+                DiagnosticJournal.mark("BackupViewModel", operations.second, "CANCELLED")
                 throw e
             } catch (e: Exception) {
+                DiagnosticJournal.mark("BackupViewModel", operations.second, "FAILED", error = e)
                 // No path, coordinates, provider output, document contents or exception text in UI/logs.
                 val pending = RestoreJournal.pending(getApplication())
                 val reason = when {

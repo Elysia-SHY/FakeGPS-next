@@ -31,6 +31,7 @@ import com.mockrun.app.domain.model.Route
 import com.mockrun.app.domain.model.TrackPoint
 import com.mockrun.app.domain.model.WayPoint
 import com.mockrun.app.util.Diag
+import com.mockrun.app.util.DiagnosticJournal
 import com.mockrun.app.util.logFailure
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -182,6 +183,7 @@ class TrackRecordService : Service(), SensorEventListener {
     // ---- Recording lifecycle ----
 
     private fun beginRecording() {
+        DiagnosticJournal.mark(TAG, "轨迹录制开始", "REQUESTED")
         // Only advertise recording once GPS actually accepted the subscription.
         locationManager.requestLocationUpdates(
             LocationManager.GPS_PROVIDER,
@@ -281,6 +283,7 @@ class TrackRecordService : Service(), SensorEventListener {
     }
 
     private fun finishRecording(save: Boolean) {
+        DiagnosticJournal.mark(TAG, "轨迹录制停止", "REQUESTED")
         if (!recording) {
             stopWhenIdle()
             return
