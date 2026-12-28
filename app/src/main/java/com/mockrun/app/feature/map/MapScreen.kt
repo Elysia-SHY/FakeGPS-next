@@ -372,7 +372,6 @@ fun MapScreen(
                 ?: DEFAULT_FALLBACK_COORD
         )
     }
-    var currentAddressText by remember { mutableStateOf(ADDRESS_PLACEHOLDER) }
     var currentZoom by remember { mutableDoubleStateOf(16.0) }
 
     // 中央 Pin 固定在屏幕中心；抽屉实测高度只用于计算覆盖后的淡出透明度。
@@ -565,7 +564,10 @@ fun MapScreen(
         }
     }
 
+    var currentAddressText by remember(activeCoord) { mutableStateOf(ADDRESS_PLACEHOLDER) }
+    val appContext = context.applicationContext
     LaunchedEffect(activeCoord) {
+        kotlinx.coroutines.delay(300)
         currentAddressText = AddressResolver.resolveAddress(context, activeCoord.first, activeCoord.second)
     }
 
@@ -1681,13 +1683,10 @@ fun MapScreen(
                     // 收藏作用于十字准星坐标，与 drawnWaypoints 无关：
                     // 定位标签下从未绘制航线，必须走单点收藏入库，否则静默失败。
                     val (bookmarkLat, bookmarkLon) = locationAimingCoord
-                    val addressLabel = currentAddressText
-                        .takeIf { it.isNotBlank() && it != ADDRESS_PLACEHOLDER && it != "无效坐标" }
-                        ?: "%.6f, %.6f".format(bookmarkLat, bookmarkLon)
                     mapViewModel.saveLocationPoint(
                         latitude = bookmarkLat,
                         longitude = bookmarkLon,
-                        name = "收藏地点: ${addressLabel.take(50)}"
+                        resolve = { lat, lon -> AddressResolver.lookupAddress(appContext, lat, lon) }
                     ) { saved ->
                         Toast.makeText(
                             context,
@@ -1911,7 +1910,13 @@ fun MapScreen(
     // 收藏夹：右上角入口打开，内容随当前标签切换（定位=地点收藏，路线=航线收藏）
     if (showBookmarkSheet) {
         val isLocationTab = activeMapTab == MapTab.LOCATION
+        LaunchedEffect(isLocationTab) {
+            if (isLocationTab) mapViewModel.refreshBookmarkNames { lat, lon ->
+                AddressResolver.lookupAddress(appContext, lat, lon)
+            }
+        }
         BookmarkBottomSheet(
+            onRename = mapViewModel::renameRoute,
             kind = if (isLocationTab) BookmarkKind.LOCATION else BookmarkKind.TRACK,
             items = if (isLocationTab) bookmarkedLocations else savedTracks,
             selectedRouteId = selectedRoute?.id,

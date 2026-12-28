@@ -13,6 +13,8 @@ import com.mockrun.app.core.data.db.RouteEntity
 import com.mockrun.app.core.data.parser.GpxParser
 import com.mockrun.app.core.data.repository.RouteRepository
 import com.mockrun.app.core.location.RoadMode
+import com.mockrun.app.core.location.AddressResolver
+import com.mockrun.app.core.location.BookmarkNames
 import com.mockrun.app.core.location.RoadRouteResult
 import com.mockrun.app.core.location.MapResponseTooLarge
 import com.mockrun.app.core.location.MapSearchUnavailable
@@ -63,6 +65,82 @@ class MapDraftTest {
     private fun model(dao: RouteDao = db.routeDao()) = MapViewModel(
         RouteRepository(dao, Gson()), GpxParser(), LastMockSelectionStore(context)
     ).apply { selectRoute(original) }
+
+    private val legacy = Route(name = "收藏地点: 31.1235, 121.6543",
+        waypoints = listOf(WayPoint(31.123456, 121.654321)))
+
+    @Test fun onlyMatchingSinglePointCoordinatesAreEligible() {
+        for (name in listOf(legacy.name, "31.123456,121.654321", "收藏地点：31.123456，121.654321",
+            "收藏地点: 31,1235, 121,6543")) {
+            assertTrue(name, BookmarkNames.needsAddress(legacy.copy(name = name)))
+        }
+        for (name in listOf("我家", "收藏地点: 图书馆", "31.1235, 121.6544", "旅行 31.1235, 121.6543")) {
+            assertFalse(name, BookmarkNames.needsAddress(legacy.copy(name = name)))
+        }
+        assertFalse(BookmarkNames.needsAddress(original.copy(name = legacy.name)))
+    }
+
+    @Test fun failedLookupsRetryAndNearbyPointsDoNotShareNames() = runBlocking {
+        suspend fun lookup(result: String?) = AddressResolver.cachedLookup(-32.123456, 115.654321) { result }
+        assertNull(lookup(null))
+        assertNull(lookup("-32.1235, 115.6543"))
+        assertEquals("甲", lookup("甲"))
+        assertEquals("甲", lookup("不应覆盖"))
+        assertEquals("乙", AddressResolver.cachedLookup(-32.123457, 115.654321) { "乙" })
+    }
+
+    @Test fun legacyRetryPreservesMetadataAndIgnoresCustomAndTracks() = runBlocking {
+        val repo = RouteRepository(db.routeDao(), Gson())
+        val vm = model()
+        val id = repo.saveRoute(legacy)
+        val custom = repo.saveRoute(legacy.copy(name = "我家"))
+        val track = repo.saveRoute(original)
+        vm.refreshBookmarkNames { _, _ -> null }
+        val row = db.routeDao().getRouteById(id)!!
+        assertEquals(legacy.name, row.name)
+        var calls = 0
+        vm.refreshBookmarkNames { lat, lon ->
+            calls++
+            assertEquals(legacy.waypoints.single(), WayPoint(lat, lon))
+            "图书馆"
+        }
+        vm.refreshBookmarkNames { _, _ -> error("already resolved") }
+        assertEquals(1, calls)
+        assertEquals(row.copy(name = "收藏地点: 图书馆"), db.routeDao().getRouteById(id))
+        assertEquals("我家", repo.getRoute(custom)?.name)
+        assertEquals(original.copy(id = track), repo.getRoute(track))
+    }
+
+    @Test fun lateNamesCannotUndoRenameDeleteOrReplacement() = runBlocking {
+        val repo = RouteRepository(db.routeDao(), Gson())
+        val vm = model()
+        val id = repo.saveRoute(legacy)
+        vm.refreshBookmarkNames { _, _ -> repo.renameRoute(id, "自定义"); "错误" }
+        assertEquals("自定义", repo.getRoute(id)?.name)
+        repo.renameRoute(id, legacy.name)
+        val moved = legacy.copy(id = id, waypoints = listOf(WayPoint(31.123457, 121.654321)))
+        vm.refreshBookmarkNames { _, _ -> repo.updateRoute(moved); "错误" }
+        assertEquals(moved, repo.getRoute(id))
+        vm.refreshBookmarkNames { _, _ -> repo.deleteRoute(id); "错误" }
+        assertNull(repo.getRoute(id))
+    }
+
+    @Test fun newPointPersistsBeforeLookupAndUsesItsOwnCoordinates() = runBlocking {
+        val vm = model()
+        val saved = CompletableDeferred<Boolean>()
+        val release = CompletableDeferred<Unit>()
+        val repo = RouteRepository(db.routeDao(), Gson())
+        vm.saveLocationPoint(-23.456789, 120.012345, { lat, lon ->
+            release.await()
+            if (lat == -23.456789 && lon == 120.012345) "新地点" else "错误"
+        }) { saved.complete(it) }
+        assertTrue(withTimeout(5000) { saved.await() })
+        val before = repo.routes.first().single()
+        assertTrue(BookmarkNames.needsAddress(before))
+        release.complete(Unit)
+        val after = withTimeout(5000) { repo.routes.first { it.single().name != before.name }.single() }
+        assertEquals(before.copy(name = "收藏地点: 新地点"), after)
+    }
 
     @Test fun latePlanningResultAfterManualEditDoesNotReplaceDraftOrNotifyUser() {
         val vm = model()

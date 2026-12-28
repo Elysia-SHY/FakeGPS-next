@@ -3,8 +3,11 @@
 import android.content.Context
 import android.location.Address
 import android.location.Geocoder
-import com.mockrun.app.util.Diag
-import com.mockrun.app.util.logFailure
+import com.mockrun.app.util.DiagnosticJournal
+import android.os.SystemClock
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -33,44 +36,51 @@ object AddressResolver {
         }
     )
 
+    private val lookup = Mutex()
+    private var nextOsmRequest = 0L
+
     suspend fun resolveAddress(context: Context, latitude: Double, longitude: Double): String {
         // Guard against invalid coordinates
         if (latitude.isNaN() || longitude.isNaN() || latitude !in -90.0..90.0 || longitude !in -180.0..180.0) {
             return "无效坐标"
         }
 
-        // Quantize coordinates to ~50 meters to hit cache for nearby micro-drifts
-        val keyLat = (latitude * 1000).toLong()
-        val keyLon = (longitude * 1000).toLong()
-        val key = keyLat to keyLon
+        return lookupAddress(context, latitude, longitude) ?: formatFallbackCoordinate(latitude, longitude)
+    }
 
-        cache[key]?.let { return it }
-
-        return withContext(Dispatchers.IO) {
+    suspend fun lookupAddress(context: Context, latitude: Double, longitude: Double): String? =
+        cachedLookup(latitude, longitude) {
             val (gcjLat, gcjLon) = CoordinateConverter.wgs84ToGcj02(latitude, longitude)
-            val resolved = querySystemGeocoder(context, gcjLat, gcjLon, latitude, longitude)
-                ?: queryOsmFallback(latitude, longitude)
-                ?: formatFallbackCoordinate(latitude, longitude)
+            BookmarkNames.address(querySystemGeocoder(context, gcjLat, gcjLon)) ?: run {
+                delay((nextOsmRequest - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                nextOsmRequest = SystemClock.elapsedRealtime() + 1100L
+                queryOsmFallback(latitude, longitude)
+            }
+        }
 
-            cache[key] = resolved
-            resolved
+    internal suspend fun cachedLookup(latitude: Double, longitude: Double, load: suspend () -> String?): String? {
+        if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return null
+        val key = latitude.toBits() to longitude.toBits()
+        cache[key]?.let { return it }
+        return withContext(Dispatchers.IO) {
+            lookup.withLock {
+                cache[key] ?: BookmarkNames.address(load())?.also { cache[key] = it }
+            }
         }
     }
 
     private fun querySystemGeocoder(
         context: Context,
         gcjLat: Double,
-        gcjLon: Double,
-        origLat: Double,
-        origLon: Double
+        gcjLon: Double
     ): String? = runCatching {
         val geocoder = Geocoder(context, Locale.CHINA)
         @Suppress("DEPRECATION")
         val list = geocoder.getFromLocation(gcjLat, gcjLon, 1)
         if (!list.isNullOrEmpty()) {
-            formatAddress(list[0], origLat, origLon)
+            formatAddress(list[0])
         } else null
-    }.logFailure(TAG, "querySystemGeocoder", Diag.Level.DEBUG).getOrNull()
+    }.onFailure { DiagnosticJournal.mark(TAG, "querySystemGeocoder", "FAILED") }.getOrNull()
 
     private fun queryOsmFallback(lat: Double, lon: Double): String? {
         var connection: HttpURLConnection? = null
@@ -79,19 +89,22 @@ object AddressResolver {
             connection = (url.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 3000
                 readTimeout = 3000
-                setRequestProperty("User-Agent", "FakeGPSApp/1.5")
+                setRequestProperty("User-Agent", "FakeGPS-next (https://github.com/Elysia-SHY/FakeGPS-next)")
             }
             if (connection?.responseCode == 200) {
                 val text = connection?.inputStream?.bufferedReader()?.use { it.readText() }.orEmpty()
                 val json = JSONObject(text)
                 json.optString("display_name").takeIf { it.isNotBlank() }
-            } else null
-        }.logFailure(TAG, "queryOsmFallback", Diag.Level.DEBUG).getOrNull().also {
+            } else {
+                DiagnosticJournal.mark(TAG, "queryOsmFallback", "FAILED")
+                null
+            }
+        }.onFailure { DiagnosticJournal.mark(TAG, "queryOsmFallback", "FAILED") }.getOrNull().also {
             connection?.disconnect()
         }
     }
 
-    private fun formatAddress(addr: Address, lat: Double, lon: Double): String {
+    private fun formatAddress(addr: Address): String? {
         val sb = StringBuilder()
         val province = addr.adminArea
         val city = addr.locality
@@ -106,12 +119,7 @@ object AddressResolver {
         if (!feature.isNullOrBlank() && feature != road && feature != district) sb.append(feature)
 
         val text = sb.toString().trim()
-        if (text.isNotBlank()) return text
-
-        val line0 = addr.getAddressLine(0)
-        if (!line0.isNullOrBlank()) return line0
-
-        return formatFallbackCoordinate(lat, lon)
+        return BookmarkNames.address(text) ?: BookmarkNames.address(addr.getAddressLine(0))
     }
 
     private fun formatFallbackCoordinate(lat: Double, lon: Double): String =

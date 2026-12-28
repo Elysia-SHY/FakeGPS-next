@@ -28,6 +28,10 @@ interface RouteDao {
     @Query("UPDATE routes SET name = :name WHERE id = :id")
     suspend fun renameRoute(id: Long, name: String): Int
 
+    @Query("""UPDATE routes SET name = :name WHERE id = :id AND name = :oldName
+        AND createdAt = :created AND waypointsJson = :points""")
+    suspend fun fillBookmarkName(id: Long, oldName: String, created: Long, points: String, name: String): Int
+
     @Query("UPDATE routes SET mode = :mode WHERE id = :id")
     suspend fun setRouteMode(id: Long, mode: String): Int
 

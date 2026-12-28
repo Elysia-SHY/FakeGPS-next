@@ -25,6 +25,7 @@ import java.io.File
 import javax.inject.Inject
 
 import com.mockrun.app.core.location.LocationSearchService
+import com.mockrun.app.core.location.BookmarkNames
 import com.mockrun.app.core.location.MapResponseTooLarge
 import com.mockrun.app.core.location.MapSearchUnavailable
 import com.mockrun.app.core.location.SearchResultItem
@@ -451,24 +452,54 @@ class MapViewModel @Inject constructor(
     fun saveLocationPoint(
         latitude: Double,
         longitude: Double,
-        name: String,
+        resolve: suspend (Double, Double) -> String?,
         onResult: (Boolean) -> Unit = {}
     ) {
         if (latitude.isNaN() || longitude.isNaN() ||
             latitude !in -90.0..90.0 || longitude !in -180.0..180.0
         ) {
-            Diag.w(TAG, "saveLocationPoint rejected invalid coords: $latitude, $longitude")
+            Diag.w(TAG, "saveLocationPoint rejected invalid coords")
             onResult(false)
             return
         }
         viewModelScope.launch {
             val route = Route(
-                name = name.ifBlank { "收藏地点" },
+                name = BookmarkNames.pending(latitude, longitude),
                 waypoints = listOf(WayPoint(latitude, longitude))
             )
             val savedId = runDataOperation("persist bookmark") { routeRepository.saveRoute(route) }
             onResult(savedId != null && savedId > 0L)
+            if (savedId != null && savedId > 0L) fillAddress(route.copy(id = savedId), resolve)
         }
+    }
+
+    // One snapshot per opening. Room notifications from our own writes must not restart the batch.
+    suspend fun refreshBookmarkNames(resolve: suspend (Double, Double) -> String?) {
+        val pending = runDataOperation("read bookmarks") {
+            withContext(Dispatchers.Default) { routeRepository.routes.first().filter(BookmarkNames::needsAddress) }
+        } ?: return
+        for (route in pending) {
+            if (runDataOperation("read bookmark") { routeRepository.getRoute(route.id) } == route) {
+                fillAddress(route, resolve)
+            }
+        }
+    }
+
+    private suspend fun fillAddress(route: Route, resolve: suspend (Double, Double) -> String?) {
+        val point = route.waypoints.single()
+        val address = runDataOperation("收藏地址解析") {
+            BookmarkNames.address(resolve(point.latitude, point.longitude))
+        }
+        DiagnosticJournal.mark(TAG, "收藏地址解析", if (address == null) "FAILED" else "OK")
+        if (address == null) return
+        val changed = runDataOperation("收藏地名补全") {
+            routeRepository.fillBookmarkName(route, BookmarkNames.resolved(address))
+        }
+        DiagnosticJournal.mark(TAG, "收藏地名补全", when (changed) {
+            true -> "OK"
+            false -> "CANCELLED"
+            null -> "FAILED"
+        })
     }
 
     fun renameRoute(route: Route, newName: String) {

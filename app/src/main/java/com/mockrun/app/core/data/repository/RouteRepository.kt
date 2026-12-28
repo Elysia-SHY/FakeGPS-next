@@ -46,6 +46,13 @@ class RouteRepository @Inject constructor(
 
     suspend fun deleteRoute(id: Long) = routeDao.deleteRouteById(id)
 
+    suspend fun fillBookmarkName(expected: Route, name: String): Boolean = withContext(Dispatchers.Default) {
+        val row = routeDao.getRouteById(expected.id) ?: return@withContext false
+        if (row.toDomain() != expected || expected.waypoints.size != 1 || name.isBlank() ||
+            name.length > MAX_NAME_LENGTH) return@withContext false
+        routeDao.fillBookmarkName(row.id, row.name, row.createdAt, row.waypointsJson, name) == 1
+    }
+
     private fun RouteEntity.toDomain(): Route {
         val wps: List<WayPoint> = runCatching {
             val parsed: List<WayPoint?>? = gson.fromJson(waypointsJson, WAYPOINT_LIST_TYPE)

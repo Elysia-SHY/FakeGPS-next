@@ -256,6 +256,8 @@ internal object SafeJournalPolicy {
         "query launchable activities for the app picker",
         "queryOsmFallback",
         "querySystemGeocoder",
+        "收藏地址解析",
+        "收藏地名补全",
         "read EXTRA_ROUTE (T+)",
         "read EXTRA_ROUTE (legacy)",
         "read SystemProperties[",

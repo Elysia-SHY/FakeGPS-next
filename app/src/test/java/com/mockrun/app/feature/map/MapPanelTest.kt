@@ -163,10 +163,11 @@ class MapPanelTest {
             activity.setContent {
                 MockRunTheme(darkTheme = false) {
                     BookmarkBottomSheet(BookmarkKind.LOCATION, routes, null, offset.value,
-                        { offset.value = it }, {}, {}, {}, {})
+                        { offset.value = it }, {}, {}, {}, {}, { _, _ -> })
                 }
             }
             compose.onNodeWithText("地点收藏").assertIsDisplayed()
+            compose.onAllNodesWithContentDescription("重命名收藏地点")[0].assertHasClickAction()
             compose.runOnIdle {
                 val view = android.view.inspector.WindowInspector.getGlobalWindowViews().last()
                 val bitmap = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)

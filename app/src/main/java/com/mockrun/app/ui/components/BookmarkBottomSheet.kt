@@ -14,6 +14,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import com.mockrun.app.core.location.BookmarkNames
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material3.*
@@ -65,11 +67,13 @@ fun BookmarkBottomSheet(
     onRandomOffsetSettingsChangeFinished: () -> Unit,
     onDismissRequest: () -> Unit,
     onSelect: (Route) -> Unit,
-    onDelete: (Route) -> Unit
+    onDelete: (Route) -> Unit,
+    onRename: (Route, String) -> Unit
 ) {
     val isLocation = kind == BookmarkKind.LOCATION
     val isLiquidGlass = LocalLiquidGlassEnabled.current
     var pendingDelete by remember { mutableStateOf<Route?>(null) }
+    var editing by remember { mutableStateOf<Route?>(null) }
 
     var query by rememberSaveable(kind) { mutableStateOf("") }
     val matches = remember(items, query) {
@@ -370,6 +374,11 @@ fun BookmarkBottomSheet(
                                     Spacer(Modifier.width(4.dp))
                                 }
 
+                                if (isLocation) {
+                                    IconButton(onClick = { editing = route }) {
+                                        Icon(Icons.Default.Edit, "重命名收藏地点", Modifier.size(18.dp))
+                                    }
+                                }
                                 IconButton(onClick = { pendingDelete = route }) {
                                     Icon(
                                         imageVector = Icons.Default.DeleteOutline,
@@ -384,6 +393,31 @@ fun BookmarkBottomSheet(
                 }
             }
         }
+    }
+
+    editing?.let { target ->
+        var input by remember(target.id) { mutableStateOf(target.name) }
+        val name = input.trim()
+        val reserved = BookmarkNames.needsAddress(target.copy(name = name))
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text("重命名收藏地点") },
+            text = {
+                OutlinedTextField(
+                    value = input, onValueChange = { if (it.length <= 100) input = it },
+                    singleLine = true, label = { Text("地点名称") },
+                    isError = reserved,
+                    supportingText = { if (reserved) Text("请使用地名或备注，避免与自动补全的坐标混淆") }
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = name.isNotBlank() && !reserved && name != target.name, onClick = {
+                    onRename(target, name)
+                    editing = null
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text("取消") } }
+        )
     }
 
     // 短确认使用 Material 3 AlertDialog。
