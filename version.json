@@ -1,20 +1,20 @@
 {
-  "versionName": "v2.7.5",
-  "versionCode": 81,
-  "releaseDate": "2026-12-17",
+  "versionName": "v2.7.6",
+  "versionCode": 84,
+  "releaseDate": "2026-12-28",
   "minSdk": 29,
-  "releaseNotes": "## 路线模拟\n- 路线从静止平滑起步，入弯前减速、出弯后提速，接近终点逐步制动。\n- 巡航目标速度统一为 1–120 km/h；实际速度受路线长度、弯道及制动距离限制。\n- 预计耗时与路线引擎使用相同的速度曲线；恢复路线时从已记录的位置继续。\n- 基于 v2.7.2（73）；本版不包含撤回候选的 LSPosed 或步频改动。\n\n- 修复系统拒绝启动定位服务时的闪退，提示检查权限后再试。\n\n## 安装\n- 同签名可覆盖升级。已切换新签名的用户请选择正式版。\n- 仍使用旧签名的用户请选择独立的旧签名过渡包。切换签名前，请先导出备份到应用外部目录。\n",
-  "releaseUrl": "https://github.com/Elysia-SHY/FakeGPS-next/releases/tag/v2.7.5",
-  "downloadUrl": "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.5/FakeGPS-next-v2.7.5-release.apk",
-  "downloadUrlVersioned": "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.5/FakeGPS-next-v2.7.5-release.apk",
-  "sha256": "0378c20337177859af7d1eb5ba7ba043e8d44bfaf0f9be25559cddd8a9c0d47c",
-  "sizeBytes": 4539508,
+  "releaseNotes": "## 环境采集\n- 按需申请权限。拒绝部分权限后，仍可采集其他已授权来源。\n- 蓝牙采集分别提示权限不足、系统限制、蓝牙或定位关闭、扫描失败及未收到广播。\n- 修正 LSPosed 模块状态提示，未检测到信号时不再推断用户未勾选作用域。\n\n## 诊断与日志\n- 在「设置 → 诊断与日志」查看、复制或导出报告，排查定位、路线、环境采集、备份和更新问题。\n- 默认保护隐私，最近 320 条脱敏事件仅保存在本机。关闭保护后的原始细节可能含敏感信息，请勿公开分享。重新开启保护或重启应用即可清除原始细节。\n\n## 升级说明\n- v2.7.6（84）包含 rc.2 的改动。使用 v2.7.5 正式版或 rc.2 的用户可覆盖升级。若系统拒绝安装，请先备份数据，勿直接卸载。\n- HyperOS 4 真机的蓝牙广播接收和融合定位作用域仍待验证。\n",
+  "releaseUrl": "https://github.com/Elysia-SHY/FakeGPS-next/releases/tag/v2.7.6",
+  "downloadUrl": "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.6/FakeGPS-next-v2.7.6-release.apk",
+  "downloadUrlVersioned": "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.6/FakeGPS-next-v2.7.6-release.apk",
+  "sha256": "097cc86512cc420a29f3f5e08ba4e84f5559127fcecbbea4d8ba12be0abead7e",
+  "sizeBytes": 4654196,
   "contact": "2224958076@qq.com",
   "homepage": "https://github.com/Elysia-SHY/FakeGPS-next",
   "mirrorUrls": [
-    "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.5/FakeGPS-next-v2.7.5-release.apk",
-    "https://gh-proxy.com/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.5/FakeGPS-next-v2.7.5-release.apk",
-    "https://ghproxy.net/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.5/FakeGPS-next-v2.7.5-release.apk",
-    "https://gh.llkk.cc/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.5/FakeGPS-next-v2.7.5-release.apk"
+    "https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.6/FakeGPS-next-v2.7.6-release.apk",
+    "https://gh-proxy.com/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.6/FakeGPS-next-v2.7.6-release.apk",
+    "https://ghproxy.net/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.6/FakeGPS-next-v2.7.6-release.apk",
+    "https://gh.llkk.cc/https://github.com/Elysia-SHY/FakeGPS-next/releases/download/v2.7.6/FakeGPS-next-v2.7.6-release.apk"
   ]
 }
