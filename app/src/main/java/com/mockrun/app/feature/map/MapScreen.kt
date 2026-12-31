@@ -481,7 +481,6 @@ fun MapScreen(
     }
     val continuousDrawRef = rememberUpdatedState(isContinuousDrawMode)
     val track = remember { TrackPicker(coroutineScope) }
-    var acceptedTrack by remember { mutableStateOf<List<WayPoint>?>(null) }
     val picking = track.active && isContinuousDrawMode && currentMapType == MapSourceType.AUTONAVI_SATELLITE
     val pickingRef = rememberUpdatedState(picking)
     androidx.activity.compose.BackHandler(enabled = picking && pageActive.value) { track.close() }
@@ -791,7 +790,7 @@ fun MapScreen(
 
                     val key = if (mapOverlayMode == MapOverlayMode.ROUTE) {
                         listOf(mapOverlayMode, currentMapType, drawnWaypoints, roadOrigin, roadDestination,
-                            picking, track.anchors, track.preview, acceptedTrack == drawnWaypoints)
+                            picking, track.anchors, track.preview, routeStage == RouteStage.SELECTING)
                     } else {
                         listOf(mapOverlayMode, currentMapType, pointMockLocation, selectedTargetLocation,
                             isJoystickRunning, joystickLocation, multiTargetRules, userRealLocation,
@@ -803,21 +802,22 @@ fun MapScreen(
                         when (mapOverlayMode) {
                             MapOverlayMode.ROUTE -> {
                                 val displayed = if (picking) track.preview?.waypoints ?: track.anchors else drawnWaypoints
+                                val showStartOnly = if (picking) track.preview != null
+                                    else routeStage != RouteStage.SELECTING && denseLoop(displayed)
                                 if (displayed.size >= 2) {
                                     val polyline = Polyline().apply {
                                         setPoints(displayed.map {
                                             displayPoint(it.latitude, it.longitude)
                                         })
                                         outlinePaint.color = android.graphics.Color.parseColor(if (picking) "#FFDC54" else "#34C759")
-                                        outlinePaint.strokeWidth = if (picking || displayed == acceptedTrack) 8f else 12f
-                                        if (picking || displayed == acceptedTrack) {
+                                        outlinePaint.strokeWidth = if (picking || showStartOnly) 8f else 12f
+                                        if (picking || showStartOnly) {
                                             outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
                                         }
                                     }
                                     items.add(polyline)
                                 }
 
-                                val showStartOnly = if (picking) track.preview != null else displayed == acceptedTrack
                                 displayed.forEachIndexed { index, waypoint ->
                                     if (showStartOnly && index != 0) return@forEachIndexed
                                     val isTerminal = index == 0 || index == displayed.lastIndex
@@ -1765,7 +1765,6 @@ fun MapScreen(
                         TrackControls(track) { route ->
                             track.close()
                             mapViewModel.selectRoute(route) {
-                                acceptedTrack = route.waypoints
                                 draftRouteMode = route.mode
                                 routeStage = RouteStage.READY
                             }

@@ -199,3 +199,9 @@ internal object TrackDetector {
         return Oval(a*c-b*s, a*s+b*c, angle, h, r)
     }
 }
+
+// Dense sampled loops keep their geometry when saved or reversed, but lose the
+// transient picker reference. Retain all editing handles in selection mode.
+internal fun denseLoop(points: List<WayPoint>): Boolean =
+    points.size >= 32 && points.first() == points.last() &&
+        (1 until points.size).all { Route.haversineDistance(points[it - 1], points[it]) <= 4.0 }
