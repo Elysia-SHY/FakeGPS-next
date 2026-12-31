@@ -73,7 +73,6 @@ class FloatingJoystickService : Service() {
     private var currentSpeedMps: Float = 2.0f
     private var isSimulatingActive = true
     private var isLocked = false
-    private var isRootDevice = false
 
     private var joystickDistanceMeters: Double = 0.0
 
@@ -121,10 +120,6 @@ class FloatingJoystickService : Service() {
 
         // 5. Immediately inject current location into system
         injectCurrentLocation()
-
-        serviceScope.launch {
-            isRootDevice = rootBridge.isRootAvailable()
-        }
 
         // Restore persisted joystick size preference
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -542,8 +537,8 @@ class FloatingJoystickService : Service() {
         optionsCard.addView(lockRow)
 
         // 5. 步频模拟 (严格仅在有 ROOT 环境下展示)
-        if (isRootDevice) {
-            addDivider()
+        run {
+            val stepSwitch = Switch(this)
             val stepRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -554,15 +549,28 @@ class FloatingJoystickService : Service() {
                     setTypeface(null, android.graphics.Typeface.BOLD)
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 }
-                val stepSwitch = Switch(context).apply {
-                    isChecked = false
-                    setOnCheckedChangeListener { _, _ ->
+                stepSwitch.apply {
+                    isChecked = sensorEngine.sensorState.value.isEnabled
+                    setOnCheckedChangeListener { _, checked ->
+                        if (checked != sensorEngine.sensorState.value.isEnabled) {
+                            sensorEngine.setCadenceEnabled(checked, currentSpeedMps * 3.6f)
+                        }
                     }
                 }
                 addView(label)
                 addView(stepSwitch)
             }
+            stepRow.visibility = View.GONE
             optionsCard.addView(stepRow)
+            serviceScope.launch(Dispatchers.Main) {
+                if (rootBridge.isRootAvailable()) {
+                    sensorEngine.applyPersistedIntent(currentSpeedMps * 3.6f)
+                    stepRow.visibility = View.VISIBLE
+                    sensorEngine.sensorState.collect { state ->
+                        if (stepSwitch.isChecked != state.isEnabled) stepSwitch.isChecked = state.isEnabled
+                    }
+                }
+            }
         }
         addDivider()
 
@@ -579,6 +587,7 @@ class FloatingJoystickService : Service() {
                 isChecked = true
                 setOnCheckedChangeListener { _, checked ->
                     isSimulatingActive = checked
+                    if (!checked) sensorEngine.updateTick(0f, 0f)
                 }
             }
             val closeBtn = TextView(context).apply {

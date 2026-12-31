@@ -57,6 +57,7 @@ class SensorMockEngine @Inject constructor(
     }
 
     /** A new task may reuse this singleton. Refresh UI values only, never toggle a device operation. */
+    @Synchronized
     internal fun refreshSavedChoices(snap: CadencePrefs.Snapshot = CadencePrefs.load(context)) {
         lastPersistedMode = snap.mode
         lastPersistedCustom = snap.customSpm
@@ -66,6 +67,7 @@ class SensorMockEngine @Inject constructor(
     }
 
     /** Root 探测完成后由 ViewModel 调用：把用户上次的意图重新应用一次。 */
+    @Synchronized
     fun applyPersistedIntent(currentSpeedKmh: Float = 8f) {
         if (userIntentEnabled) setCadenceEnabled(true, currentSpeedKmh)
     }
@@ -128,6 +130,7 @@ class SensorMockEngine @Inject constructor(
         }
     }
 
+    @Synchronized
     fun setCadenceEnabled(enabled: Boolean, currentSpeedKmh: Float = 8f) {
         userIntentEnabled = enabled
         CadencePrefs.saveIntent(context, enabled, _sensorState.value.cadenceMode, _sensorState.value.customCadence)
@@ -149,10 +152,11 @@ class SensorMockEngine @Inject constructor(
             isRootActive = rootOk
         )
         if (!actuallyEnabled) {
-            com.mockrun.app.hook.HookStateBridge.publishSensorState(false, accumulatedSteps, 0, 9.8f)
+            com.mockrun.app.hook.HookStateBridge.publishSensorState(false, accumulatedSteps, 0, 0f)
         }
     }
 
+    @Synchronized
     fun setCadenceMode(mode: CadenceMode, customValue: Int = _sensorState.value.customCadence, currentSpeedKmh: Float = 8f) {
         val safeCustom = customValue.coerceIn(40, 300)
         lastPersistedMode = mode
@@ -186,6 +190,7 @@ class SensorMockEngine @Inject constructor(
      * 相位按真实步频推进（172 SPM → 2.87 Hz）；1 Hz 采样下这个值是欠采样的，
      * 这是显示层采样率的问题，不是相位算法的问题。
      */
+    @Synchronized
     fun updateTick(speedKmh: Float, intervalSeconds: Float, overrideSpm: Int? = null) {
         val state = _sensorState.value
         val isEnabled = state.isEnabled
@@ -226,10 +231,11 @@ class SensorMockEngine @Inject constructor(
             active = isEnabled && cadence > 0,
             steps = accumulatedSteps,
             cadence = cadence,
-            accelZ = 9.8f + bounce
+            fraction = fractionalSteps.toFloat()
         )
     }
 
+    @Synchronized
     fun reset() {
         accumulatedSteps = 0L
         fractionalSteps = 0.0
@@ -238,6 +244,6 @@ class SensorMockEngine @Inject constructor(
             stepCount = 0L,
             accelZ = 9.8f
         )
-        com.mockrun.app.hook.HookStateBridge.publishSensorState(false, 0L, 0, 9.8f)
+        com.mockrun.app.hook.HookStateBridge.publishSensorState(false, 0L, 0, 0f)
     }
 }

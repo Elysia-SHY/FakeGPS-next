@@ -49,7 +49,33 @@ class RouteSpeedServiceTest {
     class Bridge {
         @Implementation fun setRouteSimulationMode(route: Boolean) = Unit
         @Implementation fun update(ctx: Context?, active: Boolean, lat: Double, lon: Double, alt: Double, bear: Float, spd: Float) = Unit
-        @Implementation fun publishSensorState(active: Boolean, steps: Long, cadence: Int, accel: Float) = Unit
+        companion object {
+            var last: Triple<Boolean, Double, Int>? = null
+        }
+        @Implementation fun publishSensorState(active: Boolean, steps: Long, cadence: Int, fraction: Float) {
+            last = Triple(active, steps + fraction.toDouble(), cadence)
+        }
+    }
+
+    @Test fun cadenceSwitchPublishesFractionAndStopsOnPause() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val root = RootSuBridge()
+        RootSuBridge::class.java.getDeclaredField("isRootedCache").apply {
+            isAccessible = true
+            set(root, true)
+        }
+        val engine = SensorMockEngine(root, app)
+        engine.setCadenceMode(CadenceMode.RUN)
+        engine.setCadenceEnabled(true)
+        engine.updateTick(10f, 0.5f)
+        assertEquals(Triple(true, 1.5, 180), Bridge.last)
+        engine.updateTick(0f, 0f)
+        assertEquals(Triple(false, 1.5, 0), Bridge.last)
+        engine.updateTick(10f, 0.5f)
+        assertEquals(Triple(true, 3.0, 180), Bridge.last)
+        engine.setCadenceEnabled(false)
+        engine.updateTick(10f, 1f)
+        assertEquals(Triple(false, 3.0, 0), Bridge.last)
     }
 
     @Test fun highSpeedAndPausedRetargetingPreserveTheRoute() {

@@ -1105,11 +1105,10 @@ class XposedLocationHook : IXposedHookLoadPackage {
         val listener = param.args.firstOrNull { it is SensorEventListener } as? SensorEventListener
             ?: return
         if (listener is SyntheticSensorListener) return
-        val sensor = param.args.firstOrNull { it is Sensor } as? Sensor ?: return
+        if (param.args.none { it is Sensor }) return
         val proxy = sensorListenerProxies.getOrCreate(listener) {
             SyntheticSensorListener(listener)
         }
-        if (sensor.type == Sensor.TYPE_STEP_COUNTER) proxy.attachStepSensor(sensor)
         replaceSensorListenerArgs(param, listener, proxy)
     }
 
@@ -1127,9 +1126,7 @@ class XposedLocationHook : IXposedHookLoadPackage {
         } ?: return
         replaceSensorListenerArgs(param, listener, proxy)
 
-        if (sensor == null || sensor.type == Sensor.TYPE_STEP_COUNTER) {
-            proxy.stopStepTicker()
-        }
+        proxy.detach(sensor)
     }
 
     @Synchronized
@@ -1140,13 +1137,20 @@ class XposedLocationHook : IXposedHookLoadPackage {
             "android.hardware.SensorManager", lpparam.classLoader
         ) ?: return
         sensorHooksInstalled = true
+        val registrationHook = object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                proxySensorRegistration(param)
+            }
+            override fun afterHookedMethod(param: MethodHookParam) {
+                if (param.result != true) return
+                val proxy = param.args.filterIsInstance<SyntheticSensorListener>().firstOrNull() ?: return
+                val sensor = param.args.filterIsInstance<Sensor>().firstOrNull() ?: return
+                proxy.attach(sensor, param.args.filterIsInstance<Handler>().firstOrNull())
+            }
+        }
 
         runCatching {
-            XposedBridge.hookAllMethods(smClass, "registerListener", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    proxySensorRegistration(param)
-                }
-            })
+            XposedBridge.hookAllMethods(smClass, "registerListener", registrationHook)
         }.logFailure(TAG, "hook SensorManager.registerListener")
 
         runCatching {
@@ -1163,11 +1167,7 @@ class XposedLocationHook : IXposedHookLoadPackage {
             val systemSm = XposedHelpers.findClassIfExists(
                 "android.hardware.SystemSensorManager", lpparam.classLoader
             ) ?: return@runCatching
-            XposedBridge.hookAllMethods(systemSm, "registerListenerImpl", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    proxySensorRegistration(param)
-                }
-            })
+            XposedBridge.hookAllMethods(systemSm, "registerListenerImpl", registrationHook)
             XposedBridge.hookAllMethods(systemSm, "unregisterListenerImpl", object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     proxySensorUnregistration(param)
@@ -1179,82 +1179,95 @@ class XposedLocationHook : IXposedHookLoadPackage {
     private inner class SyntheticSensorListener(
         private val delegate: SensorEventListener
     ) : SensorEventListener {
-        private var cachedAt = 0L
-        private var active = false
-        private var steps = 0f
-        private var accelZ = 9.8f
-        private var stepSensor: Sensor? = null
-        private val handler = Handler(Looper.getMainLooper())
-        private val stepTicker = object : Runnable {
+        private var cachedAt = -100L
+        private var frame: SensorFrame? = null
+        private val clock = StepClock()
+        private val sensors = mutableSetOf<Sensor>()
+        private var handler: Handler? = null
+
+        @Synchronized
+        fun attach(sensor: Sensor, callback: Handler?) {
+            if (sensor.type != Sensor.TYPE_STEP_COUNTER && sensor.type != Sensor.TYPE_STEP_DETECTOR) return
+            if (!sensors.add(sensor) || sensors.size != 1) return
+            handler = Handler(callback?.looper ?: Looper.getMainLooper()).also { it.post(ticker) }
+        }
+
+        @Synchronized
+        fun detach(sensor: Sensor?) {
+            if (sensor == null) sensors.clear() else sensors.remove(sensor)
+            if (sensors.isEmpty()) {
+                handler?.removeCallbacks(ticker)
+                handler = null
+                clock.stop()
+            }
+        }
+
+        @Synchronized
+        private fun currentFrame(now: Long): SensorFrame? {
+            if (now - cachedAt >= 100L) {
+                cachedAt = now
+                frame = SensorFrame.parse(getSystemProperty(SensorFrame.KEY))
+            }
+            return frame?.takeIf { it.fresh(now) }
+        }
+
+        private val ticker = object : Runnable {
             override fun run() {
-                emitStep()
-                if (stepSensor != null) handler.postDelayed(this, 1000L)
+                val now = SystemClock.elapsedRealtime()
+                val data = currentFrame(now)
+                val targets: List<Sensor>
+                val tick: StepClock.Tick
+                synchronized(this@SyntheticSensorListener) {
+                    val queue = handler ?: return
+                    if (queue.looper != Looper.myLooper()) return
+                    if (data == null) {
+                        clock.stop()
+                        queue.postDelayed(this, 250L)
+                        return
+                    }
+                    val position = data.positionAt(now)
+                    val delay = ((1 - position % 1) * 60_000 / data.spm).toLong()
+                    queue.postDelayed(this, delay.coerceIn(5L, 150L))
+                    tick = clock.sample(position) ?: return
+                    targets = sensors.toList()
+                }
+                for (sensor in targets) {
+                    if (sensor.type == Sensor.TYPE_STEP_COUNTER) emit(sensor, tick.counter.toFloat())
+                    else repeat(tick.pulses) { emit(sensor, 1f) }
+                }
             }
         }
 
-        fun attachStepSensor(sensor: Sensor) {
-            if (stepSensor == null) {
-                stepSensor = sensor
-                handler.postDelayed(stepTicker, 500L)
-            }
-        }
-
-        fun stopStepTicker() {
-            handler.removeCallbacks(stepTicker)
-            stepSensor = null
-        }
-
-        private fun refresh() {
-            val now = SystemClock.elapsedRealtime()
-            if (now - cachedAt < 500L) return
-            cachedAt = now
-            val publishedAt = getSystemProperty("debug.fakegps.sensor_time").toLongOrNull() ?: 0L
-            active = getSystemProperty("debug.fakegps.sensor_active") == "1" &&
-                publishedAt > 0L && System.currentTimeMillis() - publishedAt in 0..5_000L
-            steps = getSystemProperty("debug.fakegps.sensor_steps").toFloatOrNull() ?: 0f
-            accelZ = getSystemProperty("debug.fakegps.sensor_accel").toFloatOrNull() ?: 9.8f
-        }
-
-        private fun emitStep() {
-            refresh()
-            val sensor = stepSensor ?: return
-            if (!active) return
+        private fun emit(sensor: Sensor, value: Float) {
+            if (synchronized(this) { sensor !in sensors }) return
             runCatching {
-                // SensorEvent(int) 是 package-private；LSPosed 进程里用 XposedHelpers
-                // 走隐藏构造器，避免直接编译引用。
                 val event = XposedHelpers.newInstance(SensorEvent::class.java, 1) as SensorEvent
                 event.sensor = sensor
-                event.values[0] = steps
+                event.values[0] = value
                 event.timestamp = SystemClock.elapsedRealtimeNanos()
                 event.accuracy = SensorManager.SENSOR_STATUS_ACCURACY_HIGH
                 delegate.onSensorChanged(event)
-            }.logFailure(TAG, "emit synthetic STEP_COUNTER", Diag.Level.DEBUG)
+            }.logFailure(TAG, "emit synthetic sensor type=${sensor.type}", Diag.Level.DEBUG)
         }
 
         override fun onSensorChanged(event: SensorEvent) {
-            refresh()
-            // STEP_COUNTER 硬件通常只在真实步伐时出事件；激活时由 ticker 主动合成，
-            // 这里丢弃原事件，避免硬件 0 与合成值交替。
-            if (active && event.sensor.type == Sensor.TYPE_STEP_COUNTER) return
-            if (active && event.values != null) {
-                // 同一个 listener 往往同时注册 Step 和 Accel，不能按注册时的类型判；
-                // 必须看这条事件本身的 sensor type。
-                when (event.sensor.type) {
-                    Sensor.TYPE_ACCELEROMETER -> {
-                        event.values[0] = 0f
-                        event.values[1] = 0f
-                        event.values[2] = accelZ
-                    }
-                    Sensor.TYPE_LINEAR_ACCELERATION -> {
-                        event.values[0] = 0f
-                        event.values[1] = 0f
-                        event.values[2] = (accelZ - 9.8f)
-                    }
-                    Sensor.TYPE_GRAVITY -> {
-                        event.values[0] = 0f
-                        event.values[1] = 0f
-                        event.values[2] = 9.8f
-                    }
+            val type = event.sensor.type
+            val data = currentFrame(SystemClock.elapsedRealtime())
+            if (type == Sensor.TYPE_STEP_COUNTER || type == Sensor.TYPE_STEP_DETECTOR) {
+                synchronized(this) {
+                    if (data != null && event.sensor in sensors) return
+                    if (type == Sensor.TYPE_STEP_COUNTER) clock.observeHardware(event.values[0].toLong())
+                }
+            } else if (data != null && event.values.size >= 3 &&
+                (type == Sensor.TYPE_ACCELEROMETER || type == Sensor.TYPE_LINEAR_ACCELERATION ||
+                    type == Sensor.TYPE_GRAVITY)) {
+                val bounce = data.linearZ(event.timestamp / 1_000_000L)
+                event.values[0] = 0f
+                event.values[1] = 0f
+                event.values[2] = when (type) {
+                    Sensor.TYPE_ACCELEROMETER -> 9.8f + bounce
+                    Sensor.TYPE_LINEAR_ACCELERATION -> bounce
+                    else -> 9.8f
                 }
             }
             delegate.onSensorChanged(event)
