@@ -406,6 +406,7 @@ private fun RouteCompactDrawerSummary(
     onAddWaypoint: (() -> Unit)? = null,
     onFinishSelecting: (() -> Unit)? = null,
     onSearchShortcut: (() -> Unit)? = null,
+    onFindTrack: (() -> Unit)? = null,
     onUndoWaypoint: (() -> Unit)? = null,
     onStartSimulation: (() -> Unit)? = null,
     onOpenConfig: (() -> Unit)? = null
@@ -462,6 +463,9 @@ private fun RouteCompactDrawerSummary(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    if (onFindTrack != null) {
+                        TextButton(onClick = onFindTrack) { Text("识别操场") }
+                    }
                     if (onSearchShortcut != null) {
                         IconButton(
                             onClick = onSearchShortcut,
@@ -727,7 +731,9 @@ fun RouteBottomPanel(
     onStartSimulation: () -> Unit,
     onPauseSimulation: () -> Unit,
     onResumeSimulation: () -> Unit,
-    onStopSimulation: () -> Unit
+    onStopSimulation: () -> Unit,
+    onFindTrack: (() -> Unit)? = null,
+    trackControls: (@Composable () -> Unit)? = null
 ) {
     val isPaused = simState.status is SimulationStatus.Paused
     val configuration = LocalConfiguration.current
@@ -735,6 +741,9 @@ fun RouteBottomPanel(
     // The first screen is directly actionable: search, add-point and finish-planning stay visible
     // without opening the middle or expanded editor.
     var drawerStage by remember { mutableStateOf(MapDrawerStage.COLLAPSED) }
+    LaunchedEffect(trackControls != null) {
+        if (trackControls != null) drawerStage = MapDrawerStage.COLLAPSED
+    }
     LaunchedEffect(searchQuery) {
         if (searchQuery.isNotBlank() && drawerStage == MapDrawerStage.COLLAPSED) {
             drawerStage = MapDrawerStage.HALF_EXPANDED
@@ -776,6 +785,22 @@ fun RouteBottomPanel(
             )
         ) {
         // =====================================================================
+        if (stage == RouteStage.SELECTING && trackControls != null) {
+            trackControls()
+            // The drawer reserves 32 dp between each pair of anchors. Give each
+            // expanded stage real content so the collapsed actions remain visible.
+            if (anchorStage != MapDrawerStage.COLLAPSED) {
+                Text("黄色线为预览。确认后按环形巡航，可在参数中切换为单程。",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp))
+            }
+            if (anchorStage == MapDrawerStage.EXPANDED) {
+                Text("单圈距离为影像估算值。若跑道有遮挡，请用三点辅助标出两条平行直道。",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp))
+            }
+            return@ThreeStageMapDrawer
+        }
         // 0. 完成 / 异常结果卡（终态不属于三阶段之一，独立于 stage 渲染）
         // =====================================================================
         val terminalStatus = simState.status
@@ -795,6 +820,7 @@ fun RouteBottomPanel(
         // 1. Search Bar & Search Results (Only in SELECTING stage)
         // =====================================================================
         if (stage == RouteStage.SELECTING && anchorStage != MapDrawerStage.COLLAPSED) {
+            if (onFindTrack != null) TextButton(onClick = onFindTrack) { Text("识别操场") }
             Box(modifier = Modifier.fillMaxWidth()) {
                 AtlasSearchField(
                     value = searchQuery,
@@ -893,6 +919,7 @@ fun RouteBottomPanel(
                 } else {
                     null
                 },
+                onFindTrack = onFindTrack,
                 onSearchShortcut = if (stage == RouteStage.SELECTING) {
                     { drawerStage = MapDrawerStage.HALF_EXPANDED }
                 } else {

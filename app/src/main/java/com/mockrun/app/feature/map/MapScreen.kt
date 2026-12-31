@@ -480,6 +480,16 @@ fun MapScreen(
         }
     }
     val continuousDrawRef = rememberUpdatedState(isContinuousDrawMode)
+    val track = remember { TrackPicker(coroutineScope) }
+    var acceptedTrack by remember { mutableStateOf<List<WayPoint>?>(null) }
+    val picking = track.active && isContinuousDrawMode && currentMapType == MapSourceType.AUTONAVI_SATELLITE
+    val pickingRef = rememberUpdatedState(picking)
+    androidx.activity.compose.BackHandler(enabled = picking && pageActive.value) { track.close() }
+    LaunchedEffect(isContinuousDrawMode, currentMapType, pageActive.value) {
+        if (!isContinuousDrawMode || currentMapType != MapSourceType.AUTONAVI_SATELLITE || !pageActive.value) {
+            track.close()
+        }
+    }
 
     /**
      * 真实物理位置 → 首屏相机 + 初始目标定位点。
@@ -740,7 +750,11 @@ fun MapScreen(
                                     } else {
                                         CoordinateConverter.gcj02ToWgs84(it.latitude, it.longitude)
                                     }
-                                    if (continuousDrawRef.value) {
+                                    if (pickingRef.value) {
+                                        track.tap(WayPoint(wgsLat, wgsLon)) {
+                                            mapViewRef?.let { map -> satelliteCrop(map, it) }
+                                        }
+                                    } else if (continuousDrawRef.value) {
                                         mapViewModel.addWaypoint(wgsLat, wgsLon)
                                     } else {
                                         mapViewRef?.controller?.animateTo(it)
@@ -776,7 +790,8 @@ fun MapScreen(
                     }
 
                     val key = if (mapOverlayMode == MapOverlayMode.ROUTE) {
-                        listOf(mapOverlayMode, currentMapType, drawnWaypoints, roadOrigin, roadDestination)
+                        listOf(mapOverlayMode, currentMapType, drawnWaypoints, roadOrigin, roadDestination,
+                            picking, track.anchors, track.preview, acceptedTrack == drawnWaypoints)
                     } else {
                         listOf(mapOverlayMode, currentMapType, pointMockLocation, selectedTargetLocation,
                             isJoystickRunning, joystickLocation, multiTargetRules, userRealLocation,
@@ -787,19 +802,25 @@ fun MapScreen(
                         val items = mutableListOf<Overlay>()
                         when (mapOverlayMode) {
                             MapOverlayMode.ROUTE -> {
-                                if (drawnWaypoints.size >= 2) {
+                                val displayed = if (picking) track.preview?.waypoints ?: track.anchors else drawnWaypoints
+                                if (displayed.size >= 2) {
                                     val polyline = Polyline().apply {
-                                        setPoints(drawnWaypoints.map {
+                                        setPoints(displayed.map {
                                             displayPoint(it.latitude, it.longitude)
                                         })
-                                        outlinePaint.color = android.graphics.Color.parseColor("#34C759")
-                                        outlinePaint.strokeWidth = 12f
+                                        outlinePaint.color = android.graphics.Color.parseColor(if (picking) "#FFDC54" else "#34C759")
+                                        outlinePaint.strokeWidth = if (picking || displayed == acceptedTrack) 8f else 12f
+                                        if (picking || displayed == acceptedTrack) {
+                                            outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                                        }
                                     }
                                     items.add(polyline)
                                 }
 
-                                drawnWaypoints.forEachIndexed { index, waypoint ->
-                                    val isTerminal = index == 0 || index == drawnWaypoints.lastIndex
+                                val showStartOnly = if (picking) track.preview != null else displayed == acceptedTrack
+                                displayed.forEachIndexed { index, waypoint ->
+                                    if (showStartOnly && index != 0) return@forEachIndexed
+                                    val isTerminal = index == 0 || index == displayed.lastIndex
                                     val waypointMarker = Marker(mapView).apply {
                                         position = displayPoint(waypoint.latitude, waypoint.longitude)
                                         icon = MapPinHelper.getWaypointPin(context, index + 1, isTerminal)
@@ -810,7 +831,7 @@ fun MapScreen(
                                     items.add(waypointMarker)
                                 }
 
-                                roadOrigin?.let { origin ->
+                                roadOrigin?.takeUnless { picking }?.let { origin ->
                                     val marker = Marker(mapView).apply {
                                         position = displayPoint(origin.latitude, origin.longitude)
                                         icon = MapPinHelper.getOriginPin(context)
@@ -819,7 +840,7 @@ fun MapScreen(
                                     }
                                     items.add(marker)
                                 }
-                                roadDestination?.let { destination ->
+                                roadDestination?.takeUnless { picking }?.let { destination ->
                                     val marker = Marker(mapView).apply {
                                         position = displayPoint(destination.latitude, destination.longitude)
                                         icon = MapPinHelper.getDestinationPin(context)
@@ -918,7 +939,7 @@ fun MapScreen(
                         overlayCache.key = key
                         overlayCache.runner = null
                     }
-                    val point = simState.currentWayPoint.takeIf { mapOverlayMode == MapOverlayMode.ROUTE }
+                    val point = simState.currentWayPoint.takeIf { mapOverlayMode == MapOverlayMode.ROUTE && !picking }
                     if (point != null) {
                         val runner = overlayCache.runner ?: Marker(mapView).apply {
                             icon = MapPinHelper.getRunnerPin(context)
@@ -1030,6 +1051,7 @@ fun MapScreen(
                                 else "定位 · 全局"
                             val topStateText = when {
                                 activeMapTab == MapTab.ROUTE && routeStage == RouteStage.RUNNING -> "巡航中"
+                                picking -> "识别操场"
                                 activeMapTab == MapTab.ROUTE && routeStage == RouteStage.READY -> "路线就绪"
                                 activeMapTab == MapTab.ROUTE -> "选点中"
                                 isPointMockActive -> "虚拟定位中"
@@ -1547,7 +1569,7 @@ fun MapScreen(
             // =================================================================
             val fadeBand = with(density) { CROSSHAIR_FADE_BAND.roundToPx() }
             AnimatedVisibility(
-                visible = activeMapTab == MapTab.LOCATION || (activeMapTab == MapTab.ROUTE && routeStage == RouteStage.SELECTING),
+                visible = activeMapTab == MapTab.LOCATION || (isContinuousDrawMode && !picking),
                 modifier = Modifier.align(Alignment.Center)
             ) {
                 val currentActiveRule = if (activeMapTab == MapTab.LOCATION) multiTargetRules.find { it.key == activeTargetKey } else null
@@ -1721,6 +1743,35 @@ fun MapScreen(
                 }
             )
             RouteBottomPanel(
+                onFindTrack = {
+                    val map = mapViewRef
+                    if (map != null) {
+                        hasUserTookOverCamera = true
+                        mapViewModel.clearSearch()
+                        val center = map.mapCenter
+                        if (currentMapType == MapSourceType.OPEN_STREET_MAP) {
+                            val gcj = CoordinateConverter.wgs84ToGcj02(center.latitude, center.longitude)
+                            map.controller.setCenter(GeoPoint(gcj.first, gcj.second))
+                        }
+                        currentMapType = MapSourceType.AUTONAVI_SATELLITE
+                        map.setTileSource(AutoNaviSatelliteTileSource)
+                        if (map.zoomLevelDouble < 17.0) map.controller.setZoom(18.0)
+                        map.invalidate()
+                        track.reset()
+                    }
+                },
+                trackControls = if (picking) {
+                    {
+                        TrackControls(track) { route ->
+                            track.close()
+                            mapViewModel.selectRoute(route) {
+                                acceptedTrack = route.waypoints
+                                draftRouteMode = route.mode
+                                routeStage = RouteStage.READY
+                            }
+                        }
+                    }
+                } else null,
                 modifier = Modifier.mapPanelMotion(!locationActive, true, routeFraction),
                 topChromeHeight = panelTopChromeHeight,
                 onPanelHeightChanged = { height ->
