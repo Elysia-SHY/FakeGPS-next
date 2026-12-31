@@ -108,6 +108,38 @@ class RouteSpeedServiceTest {
         assertFalse(engine.sensorState.value.isEnabled)
     }
 
+    @Test fun pausedTaskSurvivesServiceDeathWithoutMoving() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        val route = Route(name = "test", waypoints = listOf(WayPoint(0.0, 0.0), WayPoint(0.0, 0.05)))
+        val cp = RouteCheckpoint(8f, route.mode, CadencePrefs.load(app), 120.0, 6000L, 12L)
+        val id = RouteTasks.create(app, route, cp)
+        fun newService() = Robolectric.buildService(MockLocationService::class.java).apply {
+            get().simulator = RouteSimulator(KinematicsEngine())
+            get().stateRepo = SimulationStateRepository()
+            get().sensorEngine = SensorMockEngine(RootSuBridge(), app)
+            create()
+        }
+        val controller = newService()
+        val service = controller.get()
+        service.stateRepo.prepareRoute(route)
+        service.onStartCommand(Intent(MockLocationService.ACTION_START)
+            .putExtra(MockLocationService.EXTRA_TASK, id)
+            .putExtra(MockLocationService.EXTRA_SPEED, cp.speed)
+            .putExtra(MockLocationService.EXTRA_CHECKPOINT, cp.encode()), 0, 1)
+        runBlocking { withTimeout(5000) { service.stateRepo.state.first { it.distanceTraveledMeters >= 120 } } }
+        service.onStartCommand(Intent(MockLocationService.ACTION_PAUSE), 0, 2)
+        controller.destroy()
+        val next = newService()
+        next.get().onStartCommand(null, 0, 3)
+        assertEquals(SimulationStatus.Idle, next.get().stateRepo.currentState.status)
+        val saved = RouteTasks.read(app, id).checkpoint
+        assertTrue(saved.metres >= 120.0)
+        assertTrue(saved.elapsed >= 6000L)
+        assertEquals(12L, saved.steps)
+        next.destroy()
+    }
+
     @Test fun highSpeedAndPausedRetargetingPreserveTheRoute() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val controller = Robolectric.buildService(MockLocationService::class.java)

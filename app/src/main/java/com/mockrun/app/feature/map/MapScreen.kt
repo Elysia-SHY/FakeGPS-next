@@ -242,6 +242,7 @@ fun MapScreen(
     var draftRouteMode by remember {
         mutableStateOf(SimParamStore.loadRouteMode(context))
     }
+    var center by remember { mutableStateOf(false) }
     var showRouteConfigDialog by remember { mutableStateOf(false) }
 
     val drawnWaypoints by mapViewModel.drawnWaypoints.collectAsState()
@@ -1203,6 +1204,10 @@ fun MapScreen(
                                             onDismissRequest = { showMoreToolsMenu = false }
                                         ) {
                                             DropdownMenuItem(
+                                                text = { Text("路线任务与运行诊断") },
+                                                onClick = { showMoreToolsMenu = false; center = true }
+                                            )
+                                            DropdownMenuItem(
                                                 text = { Text("沿路规划", color = MaterialTheme.colorScheme.onSurface) },
                                                 onClick = {
                                                     showMoreToolsMenu = false
@@ -1830,8 +1835,7 @@ fun MapScreen(
                         )
                         val route = base.copy(mode = draftRouteMode)
                         simulationViewModel.startSimulation(context, route, selectedSpeed)
-                        routeStage = RouteStage.RUNNING
-                        Toast.makeText(context, "路线模拟已开启！", Toast.LENGTH_SHORT).show()
+
                     }
                 },
                 onPauseSimulation = {
@@ -1849,6 +1853,38 @@ fun MapScreen(
         }
     }
 
+    val routeBusy = simState.status == com.mockrun.app.domain.model.SimulationStatus.Running ||
+        simState.status == com.mockrun.app.domain.model.SimulationStatus.Paused
+    val interrupted by com.mockrun.app.core.location.RouteHealth.interrupted.collectAsState()
+    LaunchedEffect(interrupted, pageActive.value, activeMapTab, routeBusy) {
+        if (interrupted && pageActive.value && activeMapTab == MapTab.ROUTE && !routeBusy) {
+            com.mockrun.app.core.location.RouteHealth.interrupted.value = false
+            center = true
+            Toast.makeText(context, "上次运行中断，请选择任务继续", Toast.LENGTH_LONG).show()
+        }
+    }
+    if (center) {
+        val source = if (routeBusy) simState.route else drawnWaypoints.takeIf { it.size >= 2 }?.let {
+            selectedRoute ?: com.mockrun.app.domain.model.Route(name = "规划路线", waypoints = it)
+        }
+        val point = com.mockrun.app.core.location.RouteCheckpoint(
+            if (routeBusy) simState.speedKmh else selectedSpeed, draftRouteMode,
+            com.mockrun.app.core.location.CadencePrefs.load(context),
+            if (routeBusy) simState.distanceTraveledMeters else 0.0,
+            if (routeBusy) simState.elapsedTimeMs else 0,
+            if (routeBusy) sensorState.stepCount else 0)
+        RouteCenter(source?.copy(mode = draftRouteMode), point, routeBusy, isRootAvailable, { task ->
+            center = false
+            ensurePermissionAndStart {
+                mapViewModel.selectRoute(task.route) {
+                    draftRouteMode = task.route.mode
+                    selectedSpeed = task.checkpoint.speed
+                    routeStage = RouteStage.READY
+                    simulationViewModel.startSimulation(context, task.route, task.checkpoint.speed, task)
+                }
+            }
+        }, { center = false })
+    }
     if (showRouteConfigDialog) {
         RouteConfigDialog(
             currentSpeed = selectedSpeed,
@@ -1875,7 +1911,7 @@ fun MapScreen(
             onModeChange = { newMode ->
                 draftRouteMode = newMode
                 selectedRoute?.let { mapViewModel.updateRouteMode(it, newMode) }
-                simulationViewModel.setRouteMode(context, newMode)
+                if (routeBusy) simulationViewModel.setRouteMode(context, newMode)
             },
             cadenceMode = sensorState.cadenceMode,
             customSpm = sensorState.customCadence,

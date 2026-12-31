@@ -210,6 +210,9 @@ class MockLocationEngine(private val context: Context) {
         isRegistered = false
     }
 
+    @Volatile internal var lastOutput = OutputStatus.UNKNOWN
+        private set
+
     fun inject(
         latitude: Double,
         longitude: Double,
@@ -218,6 +221,7 @@ class MockLocationEngine(private val context: Context) {
         bearingDeg: Float = 0f,
         accuracyM: Float = 1.0f
     ) {
+        lastOutput = OutputStatus.FAILED
         // Boundary check: skip invalid coordinates
         if (latitude.isNaN() || longitude.isNaN() || latitude !in -90.0..90.0 || longitude !in -180.0..180.0) {
             Diag.w(TAG, "Ignored invalid coordinates: lat=$latitude, lon=$longitude")
@@ -226,6 +230,7 @@ class MockLocationEngine(private val context: Context) {
 
         if (!isRegistered || activeProviders.isEmpty()) {
             if (!register()) return
+            if (activeProviders.isEmpty()) lastOutput = OutputStatus.UNKNOWN
         }
 
         val now = System.currentTimeMillis()
@@ -276,6 +281,9 @@ class MockLocationEngine(private val context: Context) {
                     // App 侧改这个字段没有任何作用。
                 }
                 locationManager.setTestProviderLocation(p, loc)
+                lastOutput = OutputStatus.WRITTEN
+            }.onFailure {
+                if (it is SecurityException && lastOutput != OutputStatus.WRITTEN) lastOutput = OutputStatus.DENIED
             }.logFailure(TAG, "inject into $p")
         }
     }

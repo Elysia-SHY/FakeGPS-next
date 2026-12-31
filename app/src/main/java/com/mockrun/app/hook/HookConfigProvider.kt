@@ -12,6 +12,7 @@ import com.google.gson.JsonParser
 import com.mockrun.app.util.Diag
 import com.mockrun.app.util.logFailure
 import kotlinx.coroutines.*
+import com.mockrun.app.core.location.RouteHealth
 
 object HookStateBridge {
     private const val TAG = "HookState"
@@ -88,8 +89,10 @@ object HookStateBridge {
         lastSensorPublishAt = now
         lastSensorCadence = if (active) cadence else 0
         val value = if (active) SensorFrame(now, steps + fraction.toDouble(), cadence).encode() else "off"
+        val session = RouteHealth.generation
         asyncScope.launch {
-            runSu("setprop ${SensorFrame.KEY} $value")
+            val ok = runSu("setprop ${SensorFrame.KEY} $value") != null
+            if (active) RouteHealth.sensor(session, ok)
         }
     }
 

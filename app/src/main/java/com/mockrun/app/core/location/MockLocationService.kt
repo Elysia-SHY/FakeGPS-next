@@ -60,6 +60,8 @@ class MockLocationService : Service() {
         const val EXTRA_LATITUDE = "extra_latitude"
         const val EXTRA_LONGITUDE = "extra_longitude"
 
+        const val EXTRA_TASK = "task_id"
+        const val EXTRA_CHECKPOINT = "checkpoint"
         const val EXTRA_ROUTE = "extra_route"
         const val EXTRA_SPEED = "extra_speed"
         const val EXTRA_SEEK_PROGRESS = "extra_seek_progress"
@@ -98,6 +100,30 @@ class MockLocationService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
 
     private var currentRoute: Route? = null
+    private var taskId: String? = null
+    private var lastSaved = 0L
+    private var degraded = false
+    private var pauseReason: RouteIssue? = null
+
+    private fun checkpoint(force: Boolean = false, finished: Boolean = false) {
+        val id = taskId ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - lastSaved < 5000L) return
+        val cp = RouteCheckpoint(currentSpeedKmh, currentMode, CadencePrefs.load(this),
+            if (finished) 0.0 else currentDistanceMeters,
+            if (finished) 0 else stateRepo.currentState.elapsedTimeMs,
+            if (finished) 0 else sensorEngine.sensorState.value.stepCount)
+        runCatching { RouteTasks.save(this, id, cp) }
+            .onFailure { RouteHealth.event(RouteIssue.STORAGE) }
+        lastSaved = now
+    }
+
+    private fun closeTask(finished: Boolean = false) {
+        if (taskId == RouteTasks.TEMP) RouteTasks.delete(this, RouteTasks.TEMP)
+        else checkpoint(true, finished)
+        taskId = null
+        currentRoute = null
+    }
     @Volatile private var currentSpeedKmh: Float = SimParamStore.DEFAULT_SPEED_KMH
     private var currentProgress: Float = 0f
     /** 绝对续跑位置（米，跨轮累计）。changeSpeed / seek / 复活全部按它续跑。 */
@@ -131,10 +157,23 @@ class MockLocationService : Service() {
             return
         }
         foregroundReady = true
-        acquireWakeLock()
+        registerReceiver(displayReceiver, android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        })
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    private val displayReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            synchronized(this@MockLocationService) {
+                if (currentRoute != null && stateRepo.currentState.status == SimulationStatus.Running) {
+                    refreshRouteWake(SystemClock.elapsedRealtime())
+                }
+            }
+        }
+    }
+
+    @Synchronized override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!foregroundReady) return START_NOT_STICKY
         if (intent == null || intent.action == null) {
             // Service was resurrected by Android OS after being killed (START_STICKY)
@@ -143,6 +182,11 @@ class MockLocationService : Service() {
         }
 
         val action = intent.action ?: return START_STICKY
+        if (currentRoute == null && action in setOf(ACTION_PAUSE, ACTION_RESUME, ACTION_SET_SPEED,
+                ACTION_SET_MODE, ACTION_SEEK, ACTION_SEEK_DISTANCE)) {
+            if (pointMockJob?.isActive != true) stopSelf()
+            return START_NOT_STICKY
+        }
 
         val operation = when (action) {
             ACTION_START -> "路线启动请求"
@@ -176,6 +220,8 @@ class MockLocationService : Service() {
                     }
                 }
                 val speed = SimParamStore.restoredSpeedKmh(intent.getFloatExtra(EXTRA_SPEED, SimParamStore.DEFAULT_SPEED_KMH))
+                if (currentRoute != null && stateRepo.currentState.status in
+                    listOf(SimulationStatus.Running, SimulationStatus.Paused)) return START_STICKY
                 if (route != null) {
                     val notif = buildNotification("正在模拟: ${route.name} (${speed} km/h)")
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -183,8 +229,11 @@ class MockLocationService : Service() {
                     } else {
                         startForeground(NOTIFICATION_ID, notif)
                     }
-                    startSimulation(route, speed, 0.0, modeOf(intent, route))
-                }
+                    val cp = intent.getStringExtra(EXTRA_CHECKPOINT)?.let { RouteCheckpoint.decode(it) }
+                    taskId = intent.getStringExtra(EXTRA_TASK)
+                    if (cp != null) sensorEngine.restoreSteps(cp.steps)
+                    startSimulation(route, speed, cp?.metres ?: 0.0, modeOf(intent, route), cp?.elapsed ?: 0L)
+                } else stopSelf()
             }
             ACTION_PAUSE -> pauseSimulation()
             ACTION_RESUME -> resumeSimulation()
@@ -256,7 +305,17 @@ class MockLocationService : Service() {
         }
 
         val isSimActive = sp.getBoolean(KEY_IS_SIMULATION_ACTIVE, false)
-        if (isSimActive) {
+        if (isSimActive && sp.contains(EXTRA_TASK)) {
+            // A recreated process cannot assume the user still wants to move.
+            RouteHealth.event(RouteIssue.RECOVERY)
+            Toast.makeText(this, "路线已中断，请在更多路线工具中选择任务继续", Toast.LENGTH_LONG).show()
+            saveSimulationState(false)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+        if (!isSimActive) { stopSelf(); return }
+        run {
             val routeB64 = sp.getString(KEY_SAVED_ROUTE_B64, null)
             val savedRoute = routeB64?.let { deserializeRoute(it) } ?: currentRoute
             if (savedRoute != null) {
@@ -309,11 +368,13 @@ class MockLocationService : Service() {
     ) {
         getSharedPreferences(PREFS_MOCK_SERVICE, Context.MODE_PRIVATE).edit().apply {
             putBoolean(KEY_IS_SIMULATION_ACTIVE, active)
+            putString(EXTRA_TASK, if (active) taskId else null)
             if (active) {
                 putFloat(KEY_SIM_SPEED, speed)
                 putFloat(KEY_SIM_DISTANCE_M, distanceMeters.toFloat())
                 putString(KEY_SIM_MODE, mode.name)
-                route?.let { putString(KEY_SAVED_ROUTE_B64, serializeRoute(it)) }
+                if (taskId == null) route?.let { putString(KEY_SAVED_ROUTE_B64, serializeRoute(it)) }
+                else remove(KEY_SAVED_ROUTE_B64)
             } else {
                 remove(KEY_SAVED_ROUTE_B64)
                 remove(KEY_SIM_DISTANCE_M)
@@ -324,6 +385,7 @@ class MockLocationService : Service() {
     }
 
     private fun saveSimulationProgress(distanceMeters: Double, progressPercent: Float) {
+        if (taskId != null) { checkpoint(); return }
         getSharedPreferences(PREFS_MOCK_SERVICE, Context.MODE_PRIVATE).edit().apply {
             putFloat(KEY_SIM_DISTANCE_M, distanceMeters.toFloat())
             putFloat(KEY_SIM_PROGRESS, progressPercent)   // 仅用于 UI 恢复显示，不再参与续跑
@@ -353,11 +415,14 @@ class MockLocationService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onDestroy() {
+    @Synchronized override fun onDestroy() {
         super.onDestroy()
+        if (foregroundReady) unregisterReceiver(displayReceiver)
+        currentSessionId++
         simulationJob?.cancel()
         pointMockJob?.cancel()
         serviceJob.cancel()
+        if (!userStopped && taskId != null && currentRoute != null) checkpoint(true)
         if (userStopped) {
             savePointMockState(active = false)
             saveSimulationState(active = false)
@@ -380,8 +445,14 @@ class MockLocationService : Service() {
         route: Route,
         speedKmh: Float,
         startDistanceMeters: Double,
-        mode: RouteMode = route.mode
+        mode: RouteMode = route.mode,
+        elapsed: Long = 0L
     ) {
+        RouteHealth.reset()
+        degraded = false
+        pauseReason = null
+        currentProgress = 0f
+        lastSaved = SystemClock.elapsedRealtime()
         userStopped = false
         val sessionId = ++currentSessionId
 
@@ -431,7 +502,9 @@ class MockLocationService : Service() {
             active = true, route = simRoute, speed = speedKmh,
             distanceMeters = currentDistanceMeters, mode = currentMode
         )
-        stateRepo.onSimulationStarted(simRoute, speedKmh)
+        stateRepo.onSimulationStarted(simRoute, speedKmh, elapsed)
+        checkpoint(true)
+        updateNotification("路线模拟运行中")
         DiagnosticJournal.mark(TAG, "路线服务状态已启动", "OK")
 
         launchSimulationLoop(sessionId, simRoute, speedKmh, currentDistanceMeters, currentMode)
@@ -445,7 +518,14 @@ class MockLocationService : Service() {
         mode: RouteMode
     ) {
         simulationJob?.cancel()
-        simulationJob = serviceScope.launch {
+        val errors = CoroutineExceptionHandler { _, _ ->
+            synchronized(this) {
+                if (sessionId == currentSessionId) suspendRoute(RouteIssue.ENGINE)
+            }
+        }
+        simulationJob = serviceScope.launch(errors) {
+            val policy = RecoveryPolicy()
+            var previous = SystemClock.elapsedRealtime()
             var completed = false
             simulator.simulateRoute(
                 route, speedKmh, startDistanceMeters, mode,
@@ -453,36 +533,84 @@ class MockLocationService : Service() {
                 clockMs = SystemClock::elapsedRealtime
             ).collect { point ->
                 if (sessionId != currentSessionId || !isActive) return@collect
-                injectLocation(point)
-                if (sessionId != currentSessionId || !isActive) return@collect
-                currentProgress = point.progressPercent
-                currentDistanceMeters = point.distanceTraveled
-                stateRepo.onLocationUpdate(point)
-                val dynamicSpeedKmh = point.speed * 3.6f
-                sensorEngine.updateTick(dynamicSpeedKmh, point.motionSeconds)
-                saveSimulationProgress(
-                    distanceMeters = point.distanceTraveled,
-                    progressPercent = point.progressPercent
-                )
-                if (shouldRefreshNotification(point.progressPercent)) {
-                    updateNotification(notificationText(mode, point))
+                val now = SystemClock.elapsedRealtime()
+                val gap = now - previous
+                previous = now
+                synchronized(this@MockLocationService) {
+                    if (sessionId != currentSessionId || !isActive) return@collect
+                    if (gap >= RecoveryPolicy.LONG_GAP) {
+                        suspendRoute(RouteIssue.GAP)
+                        return@collect
+                    }
+                    if (gap > 2000) RouteHealth.event(RouteIssue.DELAY)
+                    if (taskId != null && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        suspendRoute(RouteIssue.ACCESS)
+                        return@collect
+                    }
+                    refreshRouteWake(now)
+                    val requested = sensorEngine.userWantsEnabled()
+                    val missing = policy.degraded(requested, sensorEngine.sensorState.value.isEnabled, RouteHealth.stepFailures)
+                    if (missing && RouteHealth.options(this@MockLocationService).getBoolean("strict", false)) {
+                        suspendRoute(RouteIssue.STEPS)
+                        return@collect
+                    }
+                    if (missing && !degraded) {
+                        RouteHealth.event(RouteIssue.STEPS)
+                        updateNotification("步频不可用，路线继续运行")
+                    }
+                    degraded = missing
                 }
+                while (true) {
+                    val accepted = synchronized(this@MockLocationService) {
+                        if (sessionId != currentSessionId || !isActive) return@collect
+                        injectLocation(point)
+                        val status = mockEngine.lastOutput
+                        RouteHealth.frame(gap, status)
+                        policy.position(status)?.let {
+                            suspendRoute(it)
+                            return@collect
+                        }
+                        status != OutputStatus.FAILED
+                    }
+                    if (accepted) break
+                    delay(350)
+                }
+                synchronized(this@MockLocationService) {
+                    if (sessionId != currentSessionId || !isActive) return@collect
+                    currentProgress = point.progressPercent
+                    currentDistanceMeters = point.distanceTraveled
+                    stateRepo.onLocationUpdate(point)
+                    val dynamicSpeedKmh = point.speed * 3.6f
+                    if (!degraded) sensorEngine.updateTick(dynamicSpeedKmh, point.motionSeconds)
+                    else if (sensorEngine.sensorState.value.cadenceStepsPerMin > 0) sensorEngine.updateTick(0f, 0f)
+                    saveSimulationProgress(
+                        distanceMeters = point.distanceTraveled,
+                        progressPercent = point.progressPercent
+                    )
+                    if (shouldRefreshNotification(point.progressPercent)) {
+                        updateNotification(if (degraded) "步频不可用，路线继续运行" else notificationText(mode, point))
+                    }
 
-                if (point.isCompleted) {
-                    completed = true
-                    userStopped = true
-                    saveSimulationState(active = false)
-                    sensorEngine.updateTick(0f, 0f)
-                    stateRepo.onSimulationCompleted()
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    if (point.isCompleted) {
+                        completed = true
+                        closeTask(finished = true)
+                        userStopped = true
+                        saveSimulationState(active = false)
+                        sensorEngine.updateTick(0f, 0f)
+                        stateRepo.onSimulationCompleted()
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
                 }
             }
             // 兜底：flow 正常结束却没发 isCompleted（路线不足两点、路线被删、ADB 推了空路线），
-            // 不收拾的话前台服务与 24h WakeLock 会一直挂着。
-            if (!completed && !userStopped && sessionId == currentSessionId) {
-                Diag.w(TAG, "simulateRoute 已结束但没收到 isCompleted，主动收尾")
-                stopSimulation()
+            // 没有有效轨迹时及时释放前台服务。
+            synchronized(this@MockLocationService) {
+                if (!completed && !userStopped && sessionId == currentSessionId) {
+                    Diag.w(TAG, "simulateRoute 已结束但没收到 isCompleted，主动收尾")
+                    stopSimulation()
+                }
             }
         }
     }
@@ -509,21 +637,34 @@ class MockLocationService : Service() {
         }
     }
 
+    private fun suspendRoute(issue: RouteIssue) {
+        pauseReason = issue
+        RouteHealth.event(issue)
+        pauseSimulation()
+    }
+
     private fun pauseSimulation() {
         if (stateRepo.currentState.status != SimulationStatus.Running) return
         currentSessionId++
         simulationJob?.cancel()
         sensorEngine.updateTick(0f, 0f)
         stateRepo.onPaused(currentProgress)
+        checkpoint(true)
+        releaseWakeLock()
         DiagnosticJournal.mark(TAG, "路线已暂停", "OK")
-        updateNotification("模拟已暂停 (进度: ${(currentProgress * 100).toInt()}%)")
+        updateNotification(pauseReason?.suggestion ?: "模拟已暂停 (进度: ${(currentProgress * 100).toInt()}%)")
     }
 
     private fun resumeSimulation() {
         if (stateRepo.currentState.status != SimulationStatus.Paused) return
         val route = currentRoute ?: return
+        if (pauseReason == RouteIssue.STEPS || degraded) RouteHealth.retrySteps()
+        degraded = false
+        pauseReason = null
+        refreshRouteWake(SystemClock.elapsedRealtime())
         val sessionId = ++currentSessionId
         stateRepo.onSimulationStarted(route, currentSpeedKmh)
+        updateNotification("路线模拟运行中")
         DiagnosticJournal.mark(TAG, "路线已恢复", "OK")
         launchSimulationLoop(sessionId, route, currentSpeedKmh, currentDistanceMeters, currentMode)
     }
@@ -533,6 +674,7 @@ class MockLocationService : Service() {
         currentSessionId++
         simulationJob?.cancel()
         sensorEngine.updateTick(0f, 0f)
+        closeTask()
         saveSimulationState(active = false)
         if (!stateRepo.isJoystickActive.value) {
             mockEngine.unregister()
@@ -552,6 +694,7 @@ class MockLocationService : Service() {
         // Keep the current position, acceleration and any turnaround wait intact.
         currentSpeedKmh = newSpeedKmh
         stateRepo.setSpeed(newSpeedKmh)
+        checkpoint(true)
         getSharedPreferences(PREFS_MOCK_SERVICE, Context.MODE_PRIVATE).edit()
             .putFloat(KEY_SIM_SPEED, newSpeedKmh).apply()
     }
@@ -568,7 +711,8 @@ class MockLocationService : Service() {
             currentProgress = preview.progressPercent
             stateRepo.onLocationUpdate(preview)
             saveSimulationProgress(currentDistanceMeters, currentProgress)
-            updateNotification("模拟已暂停 (进度: ${(currentProgress * 100).toInt()}%)")
+            checkpoint(true)
+            updateNotification(pauseReason?.suggestion ?: "模拟已暂停 (进度: ${(currentProgress * 100).toInt()}%)")
             return
         }
         currentDistanceMeters = target
@@ -586,6 +730,7 @@ class MockLocationService : Service() {
         }
         val updated = route.copy(mode = mode)
         currentRoute = updated
+        checkpoint(true)
         Diag.i(TAG, "运行方式切换为 $mode")
         saveSimulationState(
             active = true, route = updated, speed = currentSpeedKmh,
@@ -621,6 +766,8 @@ class MockLocationService : Service() {
         userStopped = false
         val sessionId = ++currentSessionId
 
+        closeTask()
+        acquireWakeLock()
         // Mutual exclusion: cancel route simulation
         simulationJob?.cancel()
         saveSimulationState(active = false)
@@ -776,23 +923,36 @@ class MockLocationService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val stopIntent = Intent(this, MockLocationService::class.java).apply {
-            action = ACTION_STOP
+            action = if (pointMockJob?.isActive == true) ACTION_STOP_POINT_MOCK else ACTION_STOP
         }
         val stopPendingIntent = PendingIntent.getService(
             this, 102, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Fake GPS 定位模拟运行中")
+            .setContentTitle(if (currentRoute != null && stateRepo.currentState.status == SimulationStatus.Paused)
+                "Fake GPS 定位模拟已暂停" else "Fake GPS 定位模拟运行中")
             .setContentText(contentText)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(pendingIntent)
+            .apply {
+                if (currentRoute != null) {
+                    val paused = stateRepo.currentState.status == SimulationStatus.Paused
+                    val command = Intent(this@MockLocationService, MockLocationService::class.java)
+                        .setAction(if (paused) ACTION_RESUME else ACTION_PAUSE)
+                    val toggle = PendingIntent.getService(this@MockLocationService, 103, command,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                    addAction(if (paused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause,
+                        if (paused) "继续" else "暂停", toggle)
+                }
+            }
+            .setOnlyAlertOnce(true)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止模拟", stopPendingIntent)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .build()
     }
 
@@ -801,16 +961,26 @@ class MockLocationService : Service() {
         manager.notify(NOTIFICATION_ID, buildNotification(contentText))
     }
 
-    private fun acquireWakeLock() {
+    private var renewAt = 0L
+    private fun refreshRouteWake(now: Long) {
+        val enhanced = RouteHealth.options(this).getBoolean("enhanced", false)
+        val interactive = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive
+        if (interactive && !enhanced) {
+            releaseWakeLock()
+        } else if (wakeLock?.isHeld != true || now >= renewAt) {
+            acquireWakeLock(if (enhanced) 300_000L else 90_000L)
+        }
+    }
+
+    private fun acquireWakeLock(timeout: Long = 24 * 60 * 60 * 1000L) {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         if (wakeLock == null) {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FakeGPS::SimulationWakeLock").apply {
                 setReferenceCounted(false)
             }
         }
-        if (wakeLock?.isHeld == false) {
-            wakeLock?.acquire(24 * 60 * 60 * 1000L) // 24 hours keep-alive
-        }
+        wakeLock?.acquire(timeout)
+        renewAt = SystemClock.elapsedRealtime() + timeout / 2
     }
 
     private fun releaseWakeLock() {

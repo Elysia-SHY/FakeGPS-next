@@ -12,6 +12,10 @@ import com.mockrun.app.domain.model.Route
 import com.mockrun.app.domain.model.MockSimulationMode
 import com.mockrun.app.domain.model.SimulationState
 import com.mockrun.app.core.location.CadenceMode
+import com.mockrun.app.core.location.RouteTask
+import com.mockrun.app.core.location.RouteTasks
+import com.mockrun.app.core.location.RouteCheckpoint
+import com.mockrun.app.core.location.CadencePrefs
 import com.mockrun.app.core.location.MockLocationService
 import com.mockrun.app.core.location.RootSuBridge
 import com.mockrun.app.core.location.SensorMockData
@@ -239,7 +243,7 @@ class SimulationViewModel @Inject constructor(
         context.startService(intent)
     }
 
-    fun startSimulation(context: Context, route: Route, speedKmh: Float) {
+    fun startSimulation(context: Context, route: Route, speedKmh: Float, task: RouteTask? = null) {
         startSimJob?.cancel()
         startSimJob = viewModelScope.launch {
             // Root 模式：注入前自动授予模拟权限（含全局开发者选项开关），避免弹「请前往开发者选项勾选」
@@ -263,9 +267,23 @@ class SimulationViewModel @Inject constructor(
                 context.stopService(Intent(context, com.mockrun.app.core.location.FloatingJoystickService::class.java))
             }
 
+            val point = task?.checkpoint ?: RouteCheckpoint(speedKmh, route.mode, CadencePrefs.load(context))
+            val id = task?.id ?: withContext(Dispatchers.IO) {
+                runCatching { RouteTasks.create(context, route, point, temp = true) }.getOrNull()
+            }
+            if (id == null) {
+                stateRepo.onError("无法保存路线断点，请检查存储空间")
+                return@launch
+            }
+            if (task != null) {
+                sensorEngine.setCadenceMode(point.cadence.mode, point.cadence.customSpm, speedKmh)
+                sensorEngine.setCadenceEnabled(point.cadence.enabled, speedKmh)
+            }
             stateRepo.prepareRoute(route)
             val intent = Intent(context, MockLocationService::class.java).apply {
                 action = MockLocationService.ACTION_START
+                putExtra(MockLocationService.EXTRA_TASK, id)
+                putExtra(MockLocationService.EXTRA_CHECKPOINT, point.encode())
                 if (route.waypoints.size <= 50) {
                     putExtra(MockLocationService.EXTRA_ROUTE, route)
                 }

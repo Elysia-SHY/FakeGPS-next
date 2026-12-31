@@ -104,7 +104,7 @@ class SimulationStateRepository @Inject constructor() {
         _pendingRoute = route
     }
 
-    fun onSimulationStarted(route: Route, speedKmh: Float) {
+    fun onSimulationStarted(route: Route, speedKmh: Float, elapsed: Long = _state.value.pausedElapsedMs) {
         _isPointMockActive.value = false
         _pointMockLocation.value = null
         _isJoystickActive.value = false
@@ -115,19 +115,19 @@ class SimulationStateRepository @Inject constructor() {
             status = SimulationStatus.Running,
             route = route,
             speedKmh = speedKmh,
-            startTimeMs = System.currentTimeMillis(),
-            pausedElapsedMs = _state.value.pausedElapsedMs  // keep accumulated time on resume
+            startTimeMs = System.nanoTime() / 1_000_000L,
+            pausedElapsedMs = elapsed, elapsedTimeMs = elapsed
         )
     }
 
     fun onLocationUpdate(point: SimulatedPoint) {
         _state.update { cur ->
-            val runElapsed = cur.startTimeMs?.let { System.currentTimeMillis() - it } ?: 0L
+            val runElapsed = (point.deltaSeconds * 1000).toLong().coerceAtLeast(0L)
             cur.copy(
                 currentWayPoint = WayPoint(point.latitude, point.longitude, point.altitude),
                 progressPercent = point.progressPercent,
                 distanceTraveledMeters = point.distanceTraveled,
-                elapsedTimeMs = cur.pausedElapsedMs + runElapsed,
+                elapsedTimeMs = cur.elapsedTimeMs + runElapsed,
                 bearing = point.bearing,
                 currentSpeedKmh = if (cur.status == SimulationStatus.Running) point.speed * 3.6f else 0f,
                 lapIndex = point.lapIndex
@@ -137,12 +137,11 @@ class SimulationStateRepository @Inject constructor() {
 
     fun onPaused(progressPercent: Float) {
         val cur = _state.value
-        val runElapsed = cur.startTimeMs?.let { System.currentTimeMillis() - it } ?: 0L
         _state.value = cur.copy(
             status = SimulationStatus.Paused,
             currentSpeedKmh = 0f,
             progressPercent = progressPercent,
-            pausedElapsedMs = cur.pausedElapsedMs + runElapsed,
+            pausedElapsedMs = cur.elapsedTimeMs,
             startTimeMs = null
         )
         _activeMode.value = MockSimulationMode.ROUTE
