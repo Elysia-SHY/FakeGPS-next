@@ -61,7 +61,13 @@ internal class RouteMotion private constructor(
     // or second loop: neither repeat mode has a finite total duration.
     private fun integrate(seconds: Double?, targetKmh: Float): SimulatedPoint {
         require(validSpeed(targetKmh))
-        val cruise = min(targetKmh / 3.6, if (path.closed) min(MAX_SPEED_MS, path.length / 2.0) else MAX_SPEED_MS)
+        val requested = min(targetKmh / 3.6, if (path.closed) min(MAX_SPEED_MS, path.length / 2.0) else MAX_SPEED_MS)
+        // Walkers build pace over several steps and ease off near cruising speed.
+        // Fade the effect out continuously by 18 km/h. Split at an exact speed,
+        // independent of how often the caller requests a location.
+        val pedestrian = ((5.0 - requested) / 3.0).coerceIn(0.0, 1.0)
+        val launchAccel = ACCEL - 0.4 * pedestrian
+        val settleAccel = launchAccel * (1.0 - 0.5 * pedestrian)
         var remaining = seconds ?: Double.POSITIVE_INFINITY
         var moving = 0.0
         while (remaining > 0.0 && !done && (seconds != null || lap == 0)) {
@@ -71,12 +77,32 @@ internal class RouteMotion private constructor(
                 remaining -= dt
                 continue
             }
-            val distance = abs(path.metres[next] - x)
-            if (distance <= DISTANCE_EPS) {
+            val toKnot = abs(path.metres[next] - x)
+            if (toKnot <= DISTANCE_EPS) {
                 arrive()
                 continue
             }
-            val exit = path.limit(next, reverse)
+            val previous = if (reverse) next + 1 else next - 1
+            val segment = min(previous, next)
+            val fromKnot = abs(path.metres[previous] - x)
+            val entry = path.core(next)
+            val departure = path.core(previous)
+            var cruise = path.terrainSpeed(segment, reverse, requested)
+            var distance = toKnot
+            var exit = path.limit(next, reverse)
+            // Split exactly at the core boundaries even when a single tick crosses
+            // several bends. Never accelerate out of a turn before heading settles.
+            if (toKnot > entry + DISTANCE_EPS) {
+                distance -= entry
+                if (departure - fromKnot > DISTANCE_EPS) {
+                    cruise = min(cruise, path.turnSpeed(previous))
+                    val untilClear = departure - fromKnot
+                    exit = sqrt(exit * exit + 2.0 * BRAKE * max(0.0, distance - untilClear))
+                    distance = untilClear
+                }
+            } else {
+                cruise = min(cruise, exit)
+            }
             val brakeAt = max(0.0, (speed * speed - exit * exit) / (2.0 * BRAKE))
             // Choose a constant-acceleration phase. If accelerating, intersect the rising
             // v² curve with the downstream braking envelope; do not wait until the next tick.
@@ -92,10 +118,13 @@ internal class RouteMotion private constructor(
                     phaseDistance = min(distance, (speed * speed - cruise * cruise) / (2.0 * BRAKE))
                 }
                 speed < cruise - SPEED_EPS -> {
-                    acceleration = ACCEL
-                    val toCruise = (cruise * cruise - speed * speed) / (2.0 * ACCEL)
-                    val toBrake = (exit * exit - speed * speed + 2.0 * BRAKE * distance) / (2.0 * (ACCEL + BRAKE))
-                    phaseDistance = minOf(distance, toCruise, toBrake)
+                    val threshold = 0.7 * cruise
+                    val launching = pedestrian > 0.0 && speed < threshold - SPEED_EPS
+                    acceleration = if (launching) launchAccel else settleAccel
+                    val goal = if (launching) threshold else cruise
+                    val toGoal = (goal * goal - speed * speed) / (2.0 * acceleration)
+                    val toBrake = (exit * exit - speed * speed + 2.0 * BRAKE * distance) / (2.0 * (acceleration + BRAKE))
+                    phaseDistance = minOf(distance, toGoal, toBrake)
                 }
                 else -> {
                     acceleration = 0.0
@@ -111,7 +140,7 @@ internal class RouteMotion private constructor(
             speed = max(0.0, nextSpeed)
             moving += dt
             remaining -= dt
-            if (distance - moved <= DISTANCE_EPS) {
+            if (toKnot - moved <= DISTANCE_EPS) {
                 arrive()
             } else {
                 x += if (reverse) -moved else moved

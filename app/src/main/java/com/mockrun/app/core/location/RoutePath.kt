@@ -18,6 +18,9 @@ internal class RoutePath private constructor(
     private val bearings = DoubleArray(end)
     private val turn = DoubleArray(points.size)
     private val blendRadius = DoubleArray(points.size)
+    private val cornerSpeed = DoubleArray(points.size) { MAX_SPEED_MS }
+    private val grade = DoubleArray(end)
+    private val slope = DoubleArray(points.size)
     private val forwardLimit = DoubleArray(points.size)
     private val reverseLimit = DoubleArray(points.size)
     val length: Double get() = metres[end]
@@ -27,6 +30,7 @@ internal class RoutePath private constructor(
             metres[i + 1] = metres[i] + Route.haversineDistance(points[i], points[i + 1])
             bearings[i] = bearing(points[i], points[i + 1])
         }
+        prepareElevation()
         for (i in 0..end) {
             if (!closed && (i == 0 || i == end)) continue // terminal speed = 0
             val prev = if (i == 0) end - 1 else i - 1
@@ -41,7 +45,10 @@ internal class RoutePath private constructor(
             // heading use the fillet: preserve every user waypoint and its distance.
             val radius = if (abs(angle) < 1e-6) Double.POSITIVE_INFINITY
                 else blend / tan(Math.toRadians(abs(angle) * 0.5))
-            val speed = limits.computeCurvatureConstrainedSpeed(MAX_SPEED_MS, radius)
+            // The peak derivative of the smooth heading is 0.75 * angle / blend.
+            val headingRadius = blend / (0.75 * Math.toRadians(abs(angle)))
+            val speed = limits.computeCurvatureConstrainedSpeed(MAX_SPEED_MS, min(radius, headingRadius))
+            cornerSpeed[i] = speed
             forwardLimit[i] = speed
             reverseLimit[i] = speed
         }
@@ -55,13 +62,55 @@ internal class RoutePath private constructor(
         }
         if (!closed) {
             for (i in 1..end) {
-                reverseLimit[i] = min(reverseLimit[i], reachable(reverseLimit[i - 1], i - 1))
+                reverseLimit[i] = min(reverseLimit[i], reachable(reverseLimit[i - 1], i - 1, true))
             }
         }
     }
 
-    private fun reachable(exitSpeed: Double, segment: Int) =
-        sqrt(exitSpeed * exitSpeed + 2.0 * BRAKE * (metres[segment + 1] - metres[segment]))
+    // Slow through the middle half of the heading transition. Keep the original
+    // coordinates and metre indices for saved checkpoints, ETA and reverse playback.
+    fun core(i: Int) = if (cornerSpeed[i] < MAX_SPEED_MS) blendRadius[i] * 0.5 else 0.0
+    fun turnSpeed(i: Int) = cornerSpeed[i]
+
+    private fun reachable(exitSpeed: Double, segment: Int, reverse: Boolean = false): Double {
+        val approach = metres[segment + 1] - metres[segment] - core(if (reverse) segment else segment + 1)
+        return sqrt(exitSpeed * exitSpeed + 2.0 * BRAKE * approach)
+    }
+
+    private fun prepareElevation() {
+        if (points.all { it.altitude == points.first().altitude }) return
+        // Monotone Hermite slopes flatten at summits and valleys without overshoot.
+        fun rise(i: Int) = (points[i + 1].altitude - points[i].altitude) / (metres[i + 1] - metres[i])
+        for (i in 0..end) {
+            val a = if (i > 0) rise(i - 1) else rise(if (closed) end - 1 else 0)
+            val b = if (i < end) rise(i) else rise(if (closed) 0 else end - 1)
+            slope[i] = if (a * b > 0.0) 2.0 / (1.0 / a + 1.0 / b) else 0.0
+        }
+        // Estimate grade over at least 30 m where possible, so metre-spaced GPX
+        // elevation noise does not cause a new speed target at every waypoint.
+        if (length < 15.0) return
+        var left = 0
+        var right = 1
+        for (i in 0 until end) {
+            val mid = (metres[i] + metres[i + 1]) * 0.5
+            val lo = min(metres[i], max(0.0, mid - 15.0))
+            val hi = max(metres[i + 1], min(length, mid + 15.0))
+            while (left < i && metres[left + 1] <= lo) left++
+            right = max(right, i + 1)
+            while (right < end && metres[right] < hi) right++
+            val g = (points[right].altitude - points[left].altitude) / (metres[right] - metres[left])
+            if (abs(g) <= 0.30) grade[i] = g
+        }
+    }
+
+    fun terrainSpeed(segment: Int, reverse: Boolean, cruise: Double): Double {
+        val g = if (reverse) -grade[segment] else grade[segment]
+        // Keep the requested pace as a ceiling. Ignore low grades and ease the
+        // effect out at vehicle speeds. Steep descents also require control.
+        val effort = if (g > 0.0) 2.0 * (g - 0.01) else -g - 0.06
+        val weight = ((12.0 - cruise) / 7.0).coerceIn(0.0, 1.0)
+        return cruise * (1.0 - weight * effort.coerceIn(0.0, 0.28))
+    }
 
     fun limit(knot: Int, reverse: Boolean) =
         if (reverse) reverseLimit[knot] else forwardLimit[knot]
@@ -79,6 +128,11 @@ internal class RoutePath private constructor(
         if (distance >= metres[segment + 1]) return b
         val along = distance - metres[segment]
         val fraction = along / (metres[segment + 1] - metres[segment])
+        val span = metres[segment + 1] - metres[segment]
+        val rise = b.altitude - a.altitude
+        val t = fraction
+        val altitude = a.altitude + t * rise + t * (1 - t) *
+            ((1 - t) * (span * slope[segment] - rise) - t * (span * slope[segment + 1] - rise))
         val arc = along / KinematicsEngine.EARTH_RADIUS_M
         val lat = Math.toRadians(a.latitude)
         val az = Math.toRadians(bearings[segment])
@@ -90,7 +144,7 @@ internal class RoutePath private constructor(
         return WayPoint(
             Math.toDegrees(atan2(height, hypot(east, radial))),
             (lon + 540.0) % 360.0 - 180.0,
-            a.altitude + fraction * (b.altitude - a.altitude)
+            altitude
         )
     }
 
