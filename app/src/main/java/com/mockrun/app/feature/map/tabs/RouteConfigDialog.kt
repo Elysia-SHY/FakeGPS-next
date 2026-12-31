@@ -63,16 +63,7 @@ fun RouteConfigDialog(
 ) {
     val isLiquidGlass = LocalLiquidGlassEnabled.current
     val selection = AppSelectionColors.current
-    // remember 必须带键。
-    //
-    // isRootAvailable 由 SimulationViewModel 异步探测（首次组合时为 false），
-    // 无键的 remember 会把 cadenceVal 永久锁在「false」——
-    // root 探测晚于首帧落地时，Switch 显示关闭而步频其实已开启；
-    // 同理调用方改速时滑块会回弹到旧值。
     var speedVal by remember(currentSpeed) { mutableFloatStateOf(currentSpeed) }
-    var cadenceVal by remember(isCadenceEnabled, isRootAvailable) {
-        mutableStateOf(if (isRootAvailable) isCadenceEnabled else false)
-    }
 
     // v2.4.1：运行方式与步频模式的本地状态（键与外部值绑定，Root 探测晚到也不会闪回）
     var modeVal by remember(mode) { mutableStateOf(mode) }
@@ -422,7 +413,7 @@ fun RouteConfigDialog(
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = if (isRootAvailable) {
-                                "注入 LSPosed 作用域中勾选的目标应用"
+                                "路线移动时生效。请在 LSPosed 勾选接收步数的应用并重启该应用，仅勾选系统框架无效。"
                             } else {
                                 "需 Root 授权后生成步数、加速度"
                             },
@@ -431,14 +422,9 @@ fun RouteConfigDialog(
                         )
                     }
                     Switch(
-                        checked = if (isRootAvailable) cadenceVal else false,
+                        checked = isRootAvailable && isCadenceEnabled,
                         enabled = isRootAvailable,
-                        onCheckedChange = {
-                            if (isRootAvailable) {
-                                cadenceVal = it
-                                onCadenceToggle(it)
-                            }
-                        }
+                        onCheckedChange = onCadenceToggle
                     )
                 }
             }

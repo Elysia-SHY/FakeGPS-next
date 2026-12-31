@@ -118,14 +118,15 @@ class SimulationViewModel @Inject constructor(
         // 只有「模拟参数设置页」的参数会跨会话保留。
         viewModelScope.launch {
             refreshRootAvailability()
-            // root 状态已知后再应用「上次的开关意图」，避免把 false 当成用户选择落盘
-            sensorEngine.applyPersistedIntent()
         }
     }
 
     /** 临时 Root 可能在应用运行期间才就绪；页面恢复时刷新共享状态。 */
     suspend fun refreshRootAvailability(probeResult: Boolean? = null) {
-        _isRootAvailable.value = probeResult ?: rootBridge.isRootAvailable()
+        // Other screens may probe using a separate RootSuBridge.
+        val available = probeResult != false && rootBridge.isRootAvailable()
+        sensorEngine.applyPersistedIntent(rootAvailable = available)
+        _isRootAvailable.value = available
     }
 
     fun isRootConfirmed(): Boolean = rootBridge.isRootConfirmed()

@@ -78,13 +78,47 @@ class RouteSpeedServiceTest {
         assertEquals(Triple(false, 3.0, 0), Bridge.last)
     }
 
+    private fun confirmRoot(root: RootSuBridge) {
+        RootSuBridge::class.java.getDeclaredField("isRootedCache").apply {
+            isAccessible = true
+            set(root, true)
+        }
+    }
+
+    @Test fun lateRootRestoresChoiceWithoutResettingPausedCadence() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val root = RootSuBridge()
+        CadencePrefs.saveIntent(app, true, CadenceMode.RUN, 180)
+        val engine = SensorMockEngine(root, app)
+        engine.applyPersistedIntent()
+        assertFalse(engine.sensorState.value.isEnabled)
+        confirmRoot(root)
+        engine.applyPersistedIntent()
+        assertTrue(engine.sensorState.value.isEnabled)
+        engine.updateTick(0f, 0f)
+        engine.applyPersistedIntent()
+        assertEquals(0, engine.sensorState.value.cadenceStepsPerMin)
+        engine.applyPersistedIntent(rootAvailable = false)
+        assertFalse(engine.sensorState.value.isEnabled)
+        assertTrue(CadencePrefs.load(app).enabled)
+        engine.applyPersistedIntent()
+        assertTrue(engine.sensorState.value.isEnabled)
+        engine.setCadenceEnabled(false)
+        engine.applyPersistedIntent()
+        assertFalse(engine.sensorState.value.isEnabled)
+    }
+
     @Test fun highSpeedAndPausedRetargetingPreserveTheRoute() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val controller = Robolectric.buildService(MockLocationService::class.java)
         val service = controller.get()
         service.simulator = RouteSimulator(KinematicsEngine())
         service.stateRepo = SimulationStateRepository()
-        service.sensorEngine = SensorMockEngine(RootSuBridge(), app)
+        val root = RootSuBridge()
+        confirmRoot(root)
+        service.sensorEngine = SensorMockEngine(root, app)
+        service.sensorEngine.setCadenceMode(CadenceMode.RUN)
+        service.sensorEngine.setCadenceEnabled(true)
         controller.create()
         fun send(action: String, speed: Float = 120f) {
             service.onStartCommand(Intent(action).putExtra(MockLocationService.EXTRA_SPEED, speed), 0, 1)
@@ -94,6 +128,9 @@ class RouteSpeedServiceTest {
             repo.prepareRoute(Route(name = "straight", waypoints = listOf(WayPoint(0.0, 0.0), WayPoint(0.0, 0.05))))
             send(MockLocationService.ACTION_START)
             runBlocking { withTimeout(5000) { repo.state.first { it.currentSpeedKmh > 0f } } }
+            val sensor = service.sensorEngine.sensorState
+            runBlocking { withTimeout(5000) { sensor.first { it.stepCount > 0 } } }
+            assertEquals(180, sensor.value.cadenceStepsPerMin)
             assertEquals(120f, repo.currentState.speedKmh)
             send(MockLocationService.ACTION_PAUSE)
             send(MockLocationService.ACTION_SET_SPEED, 105.5f)
@@ -102,7 +139,10 @@ class RouteSpeedServiceTest {
             val paused = repo.currentState
             assertEquals(105.5f, paused.speedKmh)
             assertEquals(SimulationStatus.Paused, paused.status)
+            val pausedSteps = sensor.value.stepCount
             Thread.sleep(1100)
+            assertEquals(0, sensor.value.cadenceStepsPerMin)
+            assertEquals(pausedSteps, sensor.value.stepCount)
             assertEquals(paused, repo.currentState)
             service.onStartCommand(Intent(MockLocationService.ACTION_SEEK_DISTANCE)
                 .putExtra(MockLocationService.EXTRA_SEEK_DISTANCE_M, 500.0), 0, 2)
@@ -110,6 +150,7 @@ class RouteSpeedServiceTest {
             assertEquals(SimulationStatus.Paused, repo.currentState.status)
             send(MockLocationService.ACTION_RESUME)
             runBlocking { withTimeout(5000) { repo.state.first { it.distanceTraveledMeters > 500.0 } } }
+            runBlocking { withTimeout(5000) { sensor.first { it.stepCount > pausedSteps } } }
             assertEquals(105.5f, repo.currentState.speedKmh)
             assertTrue(repo.currentState.currentSpeedKmh in 0.1f..10f)
         } finally {

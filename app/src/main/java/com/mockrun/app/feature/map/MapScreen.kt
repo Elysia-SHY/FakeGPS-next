@@ -109,7 +109,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.mockrun.app.core.data.SimParamStore
-import com.mockrun.app.core.location.CadencePrefs
 import androidx.core.content.ContextCompat
 import android.content.pm.PackageManager
 import android.view.MotionEvent
@@ -242,9 +241,6 @@ fun MapScreen(
     // 未保存的手绘路线也需要独立保存运行方式，不能只依赖已保存路线的 mode。
     var draftRouteMode by remember {
         mutableStateOf(SimParamStore.loadRouteMode(context))
-    }
-    var isCadenceEnabled by remember {
-        mutableStateOf(CadencePrefs.load(context).enabled)
     }
     var showRouteConfigDialog by remember { mutableStateOf(false) }
 
@@ -1806,7 +1802,7 @@ fun MapScreen(
     if (showRouteConfigDialog) {
         RouteConfigDialog(
             currentSpeed = selectedSpeed,
-            isCadenceEnabled = isCadenceEnabled,
+            isCadenceEnabled = sensorState.isEnabled,
             isRootAvailable = isRootAvailable,
             onSpeedChange = { speed ->
                 selectedSpeed = speed
@@ -1819,7 +1815,6 @@ fun MapScreen(
                 }
             },
             onCadenceToggle = { enabled ->
-                isCadenceEnabled = enabled
                 simulationViewModel.setCadenceEnabled(enabled, selectedSpeed)
             },
             onDismiss = { showRouteConfigDialog = false },

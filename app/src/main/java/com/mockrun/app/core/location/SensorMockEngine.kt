@@ -68,8 +68,11 @@ class SensorMockEngine @Inject constructor(
 
     /** Root 探测完成后由 ViewModel 调用：把用户上次的意图重新应用一次。 */
     @Synchronized
-    fun applyPersistedIntent(currentSpeedKmh: Float = 8f) {
-        if (userIntentEnabled) setCadenceEnabled(true, currentSpeedKmh)
+    fun applyPersistedIntent(currentSpeedKmh: Float = 8f, rootAvailable: Boolean = rootBridge.isRootConfirmed()) {
+        val rootOk = rootAvailable && rootBridge.isRootConfirmed()
+        if (_sensorState.value.isEnabled != (userIntentEnabled && rootOk)) {
+            updateActivation(rootOk, currentSpeedKmh)
+        }
     }
 
     fun userWantsEnabled(): Boolean = userIntentEnabled
@@ -135,9 +138,12 @@ class SensorMockEngine @Inject constructor(
         userIntentEnabled = enabled
         CadencePrefs.saveIntent(context, enabled, _sensorState.value.cadenceMode, _sensorState.value.customCadence)
 
-        val rootOk = rootBridge.isRootConfirmed()
+        updateActivation(rootBridge.isRootConfirmed(), currentSpeedKmh)
+    }
+
+    private fun updateActivation(rootOk: Boolean, currentSpeedKmh: Float) {
         // 系统属性发布需要 Root；非 Root 只能停留在开关/预览。
-        val actuallyEnabled = enabled && rootOk
+        val actuallyEnabled = userIntentEnabled && rootOk
         val cadence = if (actuallyEnabled) {
             effectiveCadence(currentSpeedKmh, _sensorState.value.cadenceMode, _sensorState.value.customCadence)
         } else {
