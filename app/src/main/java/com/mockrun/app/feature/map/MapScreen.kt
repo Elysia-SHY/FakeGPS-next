@@ -109,6 +109,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.mockrun.app.core.data.SimParamStore
+import com.mockrun.app.core.location.MotionPlan
 import androidx.core.content.ContextCompat
 import android.content.pm.PackageManager
 import android.view.MotionEvent
@@ -237,6 +238,7 @@ fun MapScreen(
     var routeStage by remember { mutableStateOf(RouteStage.SELECTING) }
     // 模拟参数设置页的全部配置都跨会话保留：配速 / 运行方式落 SimParamStore，
     // 步频模式 / 自定义步频 / 步频仿真开关落 CadencePrefs（引擎启动时已读回 sensorState）。
+    var motionPlan by remember { mutableStateOf(MotionPlan.load(context)) }
     var selectedSpeed by remember { mutableFloatStateOf(SimParamStore.loadSpeedKmh(context)) }
     // 未保存的手绘路线也需要独立保存运行方式，不能只依赖已保存路线的 mode。
     var draftRouteMode by remember {
@@ -1872,13 +1874,15 @@ fun MapScreen(
             com.mockrun.app.core.location.CadencePrefs.load(context),
             if (routeBusy) simState.distanceTraveledMeters else 0.0,
             if (routeBusy) simState.elapsedTimeMs else 0,
-            if (routeBusy) sensorState.stepCount else 0)
+            if (routeBusy) sensorState.stepCount else 0, motionPlan)
         RouteCenter(source?.copy(mode = draftRouteMode), point, routeBusy, isRootAvailable, { task ->
             center = false
             ensurePermissionAndStart {
                 mapViewModel.selectRoute(task.route) {
                     draftRouteMode = task.route.mode
                     selectedSpeed = task.checkpoint.speed
+                    motionPlan = task.checkpoint.plan
+                    motionPlan.store(context)
                     routeStage = RouteStage.READY
                     simulationViewModel.startSimulation(context, task.route, task.checkpoint.speed, task)
                 }
@@ -1887,6 +1891,8 @@ fun MapScreen(
     }
     if (showRouteConfigDialog) {
         RouteConfigDialog(
+            motionPlan = motionPlan,
+            onPlanChange = if (routeBusy) null else { value -> motionPlan = value; value.store(context) },
             currentSpeed = selectedSpeed,
             isCadenceEnabled = sensorState.isEnabled,
             isRootAvailable = isRootAvailable,

@@ -17,6 +17,36 @@ class RouteTasksTest {
     private val route = Route(name = "test", waypoints = listOf(WayPoint(0.0,0.0), WayPoint(0.0,0.01)))
     private val point = RouteCheckpoint(8f, RouteMode.PING_PONG, CadencePrefs.Snapshot(true, CadenceMode.RUN, 160))
 
+    @Test fun betaOneCheckpointAndTitleAreReadableWithoutSidecar() {
+        val id = RouteTasks.create(app, route, point)
+        val dir = java.io.File(app.noBackupFilesDir, "routes-v1")
+        java.io.File(dir, "$id.title").delete()
+        java.io.File(dir, "$id.state").writeText(
+            """{"speed":8,"mode":"PING_PONG","enabled":true,"cadence":"RUN","custom":160,"metres":0,"elapsed":0,"steps":0}""")
+        assertEquals(TaskSummary(id, "test", point), RouteTasks.list(app).single().getOrThrow())
+        assertEquals(point, RouteTasks.read(app, id).checkpoint)
+    }
+
+    @Test fun listingDoesNotDecodeGeometryAndAdvancedSettingsSurvive() {
+        val advanced = point.copy(plan = MotionPlan(PaceMode.CUSTOM, 7, 15), stepFraction = 0.75)
+        val id = RouteTasks.create(app, route, advanced)
+        assertEquals(advanced, RouteTasks.read(app, id).checkpoint)
+        java.io.File(app.noBackupFilesDir, "routes-v1/$id.route").writeText("invalid")
+        assertEquals(advanced, RouteTasks.list(app).single().getOrThrow().checkpoint)
+        assertTrue(runCatching { RouteTasks.read(app, id) }.isFailure)
+    }
+
+    @Test fun longRoutesRoundTripWithoutFlatteningNamesOrPoints() {
+        val longRoute = route.copy(name = "跑道 · 南区", waypoints = List(20000) { WayPoint(30.0, 110.0 + it * 0.00001) })
+        val id = RouteTasks.create(app, longRoute, point)
+        val row = RouteTasks.list(app).single().getOrThrow()
+        assertEquals(longRoute.name, row.name)
+        val loaded = RouteTasks.read(app, id).route
+        assertEquals(longRoute.waypoints, loaded.waypoints)
+        RouteTasks.delete(app, id)
+        assertTrue(RouteTasks.list(app).isEmpty())
+    }
+
     @Test fun independentProgressAndDeletion() {
         val a = RouteTasks.create(app, route, point)
         val b = RouteTasks.create(app, route, point)

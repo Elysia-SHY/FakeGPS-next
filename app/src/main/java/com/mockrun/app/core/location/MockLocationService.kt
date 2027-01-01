@@ -101,6 +101,7 @@ class MockLocationService : Service() {
 
     private var currentRoute: Route? = null
     private var taskId: String? = null
+    private var plan = MotionPlan()
     private var lastSaved = 0L
     private var degraded = false
     private var pauseReason: RouteIssue? = null
@@ -112,7 +113,8 @@ class MockLocationService : Service() {
         val cp = RouteCheckpoint(currentSpeedKmh, currentMode, CadencePrefs.load(this),
             if (finished) 0.0 else currentDistanceMeters,
             if (finished) 0 else stateRepo.currentState.elapsedTimeMs,
-            if (finished) 0 else sensorEngine.sensorState.value.stepCount)
+            if (finished) 0 else sensorEngine.sensorState.value.stepCount, plan,
+            if (finished) 0.0 else sensorEngine.stepFraction())
         runCatching { RouteTasks.save(this, id, cp) }
             .onFailure { RouteHealth.event(RouteIssue.STORAGE) }
         lastSaved = now
@@ -231,7 +233,8 @@ class MockLocationService : Service() {
                     }
                     val cp = intent.getStringExtra(EXTRA_CHECKPOINT)?.let { RouteCheckpoint.decode(it) }
                     taskId = intent.getStringExtra(EXTRA_TASK)
-                    if (cp != null) sensorEngine.restoreSteps(cp.steps)
+                    plan = cp?.plan ?: MotionPlan()
+                    if (cp != null) sensorEngine.restoreSteps(cp.steps, cp.stepFraction)
                     startSimulation(route, speed, cp?.metres ?: 0.0, modeOf(intent, route), cp?.elapsed ?: 0L)
                 } else stopSelf()
             }
@@ -492,6 +495,10 @@ class MockLocationService : Service() {
         if (!mockEngine.isRegistered() && !mockEngine.register(forceProvider = !hasHardwareFix)) {
             com.mockrun.app.hook.HookStateBridge.update(this, false)
             com.mockrun.app.hook.HookStateBridge.setRouteSimulationMode(false)
+            // Startup failed before the repository adopted this checkpoint. Destruction must not
+            // replace its elapsed time and motion state with the idle repository's defaults.
+            taskId = null
+            currentRoute = null
             DiagnosticJournal.mark(TAG, "定位服务注册失败", "PERMISSION_DENIED")
             stateRepo.onError("权限不足：请在手机【开发者选项】中将 Fake GPS 设为「模拟位置信息应用」")
             stopSelf()
@@ -529,7 +536,7 @@ class MockLocationService : Service() {
             var completed = false
             simulator.simulateRoute(
                 route, speedKmh, startDistanceMeters, mode,
-                targetSpeedKmh = { currentSpeedKmh },
+                targetSpeedKmh = { plan.target(currentSpeedKmh, stateRepo.currentState.elapsedTimeMs) },
                 clockMs = SystemClock::elapsedRealtime
             ).collect { point ->
                 if (sessionId != currentSessionId || !isActive) return@collect
@@ -582,7 +589,8 @@ class MockLocationService : Service() {
                     currentDistanceMeters = point.distanceTraveled
                     stateRepo.onLocationUpdate(point)
                     val dynamicSpeedKmh = point.speed * 3.6f
-                    if (!degraded) sensorEngine.updateTick(dynamicSpeedKmh, point.motionSeconds)
+                    if (!degraded) sensorEngine.updateTick(dynamicSpeedKmh, point.motionSeconds,
+                        plan.cadence(dynamicSpeedKmh, sensorEngine.sensorState.value.cadenceMode))
                     else if (sensorEngine.sensorState.value.cadenceStepsPerMin > 0) sensorEngine.updateTick(0f, 0f)
                     saveSimulationProgress(
                         distanceMeters = point.distanceTraveled,

@@ -40,7 +40,8 @@ class RouteSpeedServiceTest {
 
     @Implements(value = MockLocationEngine::class, isInAndroidSdk = false)
     class Output {
-        @Implementation fun register(forceProvider: Boolean) = true
+        companion object { var allowed = true }
+        @Implementation fun register(forceProvider: Boolean) = allowed
         @Implementation fun inject(lat: Double, lon: Double, alt: Double, speed: Float, bearing: Float, accuracy: Float) = Unit
         @Implementation fun unregister() = Unit
     }
@@ -106,6 +107,33 @@ class RouteSpeedServiceTest {
         engine.setCadenceEnabled(false)
         engine.applyPersistedIntent()
         assertFalse(engine.sensorState.value.isEnabled)
+    }
+
+    @Test fun failedStartupCannotOverwriteAnExistingCheckpoint() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val route = Route(name = "saved", waypoints = listOf(WayPoint(0.0, 0.0), WayPoint(0.0, 0.05)))
+        val cp = RouteCheckpoint(9f, route.mode, CadencePrefs.load(app), 333.0, 120000L, 240L,
+            MotionPlan(PaceMode.CUSTOM, 6, 12), 0.625)
+        val id = RouteTasks.create(app, route, cp)
+        val controller = Robolectric.buildService(MockLocationService::class.java)
+        val service = controller.get()
+        service.simulator = RouteSimulator(KinematicsEngine())
+        service.stateRepo = SimulationStateRepository()
+        service.sensorEngine = SensorMockEngine(RootSuBridge(), app)
+        controller.create()
+        service.stateRepo.prepareRoute(route)
+        Output.allowed = false
+        try {
+            service.onStartCommand(Intent(MockLocationService.ACTION_START)
+                .putExtra(MockLocationService.EXTRA_TASK, id)
+                .putExtra(MockLocationService.EXTRA_SPEED, cp.speed)
+                .putExtra(MockLocationService.EXTRA_CHECKPOINT, cp.encode()), 0, 1)
+            assertTrue(service.stateRepo.currentState.status is SimulationStatus.Error)
+        } finally {
+            Output.allowed = true
+            controller.destroy()
+        }
+        assertEquals(cp, RouteTasks.read(app, id).checkpoint)
     }
 
     @Test fun pausedTaskSurvivesServiceDeathWithoutMoving() {

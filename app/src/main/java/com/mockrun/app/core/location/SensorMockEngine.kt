@@ -242,10 +242,13 @@ class SensorMockEngine @Inject constructor(
     }
 
     @Synchronized
-    internal fun restoreSteps(count: Long) {
+    internal fun stepFraction(): Double = fractionalSteps
+
+    @Synchronized
+    internal fun restoreSteps(count: Long, fraction: Double = 0.0) {
         accumulatedSteps = count
-        fractionalSteps = 0.0
-        phase = 0.0
+        fractionalSteps = fraction
+        phase = 2 * PI * fraction
         _sensorState.value = _sensorState.value.copy(stepCount = count)
     }
 

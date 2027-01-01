@@ -21,6 +21,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mockrun.app.core.location.CadenceMode
+import com.mockrun.app.core.location.MotionPlan
+import com.mockrun.app.core.location.PaceMode
 import com.mockrun.app.core.location.RouteSimulator
 import com.mockrun.app.core.designsystem.AppShapes
 import com.mockrun.app.core.designsystem.AppSelectionColors
@@ -59,7 +61,9 @@ fun RouteConfigDialog(
     onModeChange: (RouteMode) -> Unit = {},
     cadenceMode: CadenceMode = CadenceMode.AUTO,
     customSpm: Int = 165,
-    onCadenceConfigChange: (CadenceMode, Int) -> Unit = { _, _ -> }
+    onCadenceConfigChange: (CadenceMode, Int) -> Unit = { _, _ -> },
+    motionPlan: MotionPlan = MotionPlan(),
+    onPlanChange: ((MotionPlan) -> Unit)? = null
 ) {
     val isLiquidGlass = LocalLiquidGlassEnabled.current
     val selection = AppSelectionColors.current
@@ -213,6 +217,55 @@ fun RouteConfigDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                Column {
+                    Text("运动模式", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PaceMode.entries.forEach { item ->
+                            FilterChip(selected = motionPlan.mode == item,
+                                enabled = onPlanChange != null,
+                                onClick = { onPlanChange?.invoke(motionPlan.copy(mode = item)) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = selection.primaryContainer,
+                                    selectedLabelColor = selection.onPrimaryContainer,
+                                    containerColor = selection.unselectedContainer,
+                                    labelColor = selection.unselectedContent),
+                                border = if (motionPlan.mode == item)
+                                    BorderStroke(selection.selectedBorderWidth, selection.selectedOutline)
+                                else BorderStroke(1.dp, selection.unselectedOutline),
+                                label = { Text(item.label) })
+                        }
+                    }
+                    val hint = when {
+                        onPlanChange == null -> "停止当前路线后可更换运动模式"
+                        motionPlan.mode == PaceMode.PRECISE -> "按目标速度巡航，保留转弯减速与坡度调整"
+                        speedVal >= 32f -> "32 km/h 及以上不模拟体力变化"
+                        motionPlan.mode == PaceMode.NATURAL -> "渐进热身，节奏变化 4%，长距离疲劳降速上限 8%"
+                        else -> "按运动时长调整配速，暂停期间不累计疲劳"
+                    }
+                    Text(hint, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (motionPlan.mode != PaceMode.PRECISE && speedVal < 32f) {
+                        val preview = listOf(0L, 15L, 60L).joinToString("  ·  ") { minute ->
+                            "%.1f".format(motionPlan.target(speedVal, minute * 60_000L))
+                        }
+                        Text("起步、15 分钟、60 分钟的巡航目标（km/h）",
+                            style = MaterialTheme.typography.labelSmall)
+                        Text(preview, color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.titleMedium)
+                    }
+                    if (motionPlan.mode == PaceMode.CUSTOM) {
+                        Text("节奏变化  ${motionPlan.rhythm}%", style = MaterialTheme.typography.labelMedium)
+                        Slider(value = motionPlan.rhythm.toFloat(), valueRange = 0f..12f, steps = 11,
+                            enabled = onPlanChange != null,
+                            onValueChange = { onPlanChange?.invoke(motionPlan.copy(rhythm = it.roundToInt())) })
+                        Text("疲劳降速上限  ${motionPlan.fatigue}%", style = MaterialTheme.typography.labelMedium)
+                        Slider(value = motionPlan.fatigue.toFloat(), valueRange = 0f..25f, steps = 24,
+                            enabled = onPlanChange != null,
+                            onValueChange = { onPlanChange?.invoke(motionPlan.copy(fatigue = it.roundToInt())) })
+                    }
                 }
 
                 // ── 运行方式（v2.4.1：从路线库菜单提到「参数设置」首屏）──

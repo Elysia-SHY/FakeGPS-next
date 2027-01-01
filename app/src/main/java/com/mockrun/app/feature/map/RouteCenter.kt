@@ -34,10 +34,24 @@ internal fun RouteCenter(
     val glass = LocalLiquidGlassEnabled.current
     var health by remember { mutableStateOf(busy) }
     var revision by remember { mutableIntStateOf(0) }
-    var rows by remember { mutableStateOf<List<Result<RouteTask>>?>(null) }
+    var rows by remember { mutableStateOf<List<Result<TaskSummary>>?>(null) }
     var name by remember { mutableStateOf(route?.name.orEmpty().take(50)) }
-    var deleting by remember { mutableStateOf<RouteTask?>(null) }
+    var deleting by remember { mutableStateOf<TaskSummary?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
+    fun launchTask(row: TaskSummary, restart: Boolean) {
+        if (loading || busy) return
+        loading = true
+        scope.launch {
+            val task = withContext(Dispatchers.IO) {
+                runCatching { RouteTasks.read(context, row.id) }.getOrNull()
+            }
+            loading = false
+            if (task == null) Toast.makeText(context, "无法读取这条路线", Toast.LENGTH_SHORT).show()
+            else onStart(if (restart) task.copy(checkpoint = task.checkpoint.copy(
+                metres = 0.0, elapsed = 0, steps = 0, stepFraction = 0.0)) else task)
+        }
+    }
     LaunchedEffect(revision, busy, health) {
         if (!health) rows = withContext(Dispatchers.IO) { RouteTasks.list(context) }
     }
@@ -56,7 +70,14 @@ internal fun RouteCenter(
                 }
                 Column(Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (health) RuntimePanel(root) else {
+                    if (health) {
+                        if (busy) {
+                            Text("${point.plan.mode.label} · 当前巡航目标 %.1f km/h".format(
+                                point.plan.target(point.speed, point.elapsed)),
+                                style = MaterialTheme.typography.titleMedium)
+                        }
+                        RuntimePanel(root)
+                    } else {
                         if (route != null) {
                             OutlinedTextField(name, { name = it.take(50) }, label = { Text("任务名称") },
                                 singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -78,21 +99,22 @@ internal fun RouteCenter(
                         Text(if (busy) "请先停止当前路线再切换，已保存任务会保留进度。"
                             else "任务仅保存在本机。普通模拟停止后清除临时断点，未完成的任务可续跑。",
                             style = MaterialTheme.typography.bodySmall)
+                        if (loading || rows == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                         if (rows?.isEmpty() == true) Text("暂无任务，先选择或绘制一条路线。")
                         rows?.forEach { row ->
                             val task = row.getOrNull()
                             if (task == null) Text("有一个断点无法读取", color = MaterialTheme.colorScheme.error)
                             else with(task.checkpoint) {
                                 HorizontalDivider()
-                                Text((if (task.id == RouteTasks.TEMP) "临时断点 · " else "") + task.route.name,
+                                Text((if (task.id == RouteTasks.TEMP) "临时断点 · " else "") + task.name,
                                     style = MaterialTheme.typography.titleMedium)
-                                Text("${mode.label} · $speed km/h · ${metres.toInt()} 米 · ${elapsed/1000} 秒 · $steps 步")
+                                Text("${mode.label} · ${plan.mode.label} · $speed km/h\n${metres.toInt()} 米 · ${elapsed/1000} 秒 · $steps 步")
                                 if (!busy) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                    TextButton({ deleting = task }) { Text("删除") }
+                                    TextButton({ deleting = task }, enabled = !loading) { Text("删除") }
                                     if (metres > 0) TextButton({
-                                        onStart(task.copy(checkpoint = copy(metres = 0.0, elapsed = 0, steps = 0)))
+                                        launchTask(task, true)
                                     }) { Text("从头开始") }
-                                    FilledTonalButton({ onStart(task) }) { Text(if (metres > 0) "续跑" else "启动") }
+                                    FilledTonalButton({ launchTask(task, false) }, enabled = !loading) { Text(if (metres > 0) "续跑" else "启动") }
                                 }
                             }
                         }
@@ -102,7 +124,7 @@ internal fun RouteCenter(
         }
     }
     deleting?.let { task ->
-        AlertDialog(onDismissRequest = { deleting = null }, title = { Text("删除「${task.route.name}」及断点？") },
+        AlertDialog(onDismissRequest = { deleting = null }, title = { Text("删除「${task.name}」及断点？") },
             confirmButton = { TextButton({
                 deleting = null
                 scope.launch {

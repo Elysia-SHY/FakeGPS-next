@@ -15,6 +15,7 @@ import com.mockrun.app.core.location.CadenceMode
 import com.mockrun.app.core.location.RouteTask
 import com.mockrun.app.core.location.RouteTasks
 import com.mockrun.app.core.location.RouteCheckpoint
+import com.mockrun.app.core.location.MotionPlan
 import com.mockrun.app.core.location.CadencePrefs
 import com.mockrun.app.core.location.MockLocationService
 import com.mockrun.app.core.location.RootSuBridge
@@ -267,7 +268,7 @@ class SimulationViewModel @Inject constructor(
                 context.stopService(Intent(context, com.mockrun.app.core.location.FloatingJoystickService::class.java))
             }
 
-            val point = task?.checkpoint ?: RouteCheckpoint(speedKmh, route.mode, CadencePrefs.load(context))
+            val point = task?.checkpoint ?: RouteCheckpoint(speedKmh, route.mode, CadencePrefs.load(context), plan = MotionPlan.load(context))
             val id = task?.id ?: withContext(Dispatchers.IO) {
                 runCatching { RouteTasks.create(context, route, point, temp = true) }.getOrNull()
             }
