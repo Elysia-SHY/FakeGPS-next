@@ -52,14 +52,16 @@ internal class RouteMotion private constructor(
         )
     }
 
-    fun advance(seconds: Double, targetKmh: Float): SimulatedPoint {
+    val legMetres get() = path.length
+
+    fun advance(seconds: Double, targetKmh: Float, stopAt: Double = Double.POSITIVE_INFINITY): SimulatedPoint {
         require(seconds.isFinite() && seconds >= 0.0)
-        return integrate(seconds, targetKmh)
+        return integrate(seconds, targetKmh, stopAt)
     }
 
     // A null budget means a single leg from rest. Stop before a turn-around wait
     // or second loop: neither repeat mode has a finite total duration.
-    private fun integrate(seconds: Double?, targetKmh: Float): SimulatedPoint {
+    private fun integrate(seconds: Double?, targetKmh: Float, stopAt: Double = Double.POSITIVE_INFINITY): SimulatedPoint {
         require(validSpeed(targetKmh))
         val requested = min(targetKmh / 3.6, if (path.closed) min(MAX_SPEED_MS, path.length / 2.0) else MAX_SPEED_MS)
         // Walkers build pace over several steps and ease off near cruising speed.
@@ -131,12 +133,15 @@ internal class RouteMotion private constructor(
                     phaseDistance = distance - brakeAt
                 }
             }
-            val finalSpeed = sqrt(max(0.0, speed * speed + 2.0 * acceleration * phaseDistance))
-            val phaseTime = 2.0 * phaseDistance / (speed + finalSpeed)
+            val left = stopAt - (lap * path.length + if (reverse) path.length - x else x)
+            if (left <= DISTANCE_EPS) { done = true; break }
+            val budget = min(phaseDistance, left)
+            val finalSpeed = sqrt(max(0.0, speed * speed + 2.0 * acceleration * budget))
+            val phaseTime = 2.0 * budget / (speed + finalSpeed)
             val finishedPhase = phaseTime <= remaining
             val dt = if (finishedPhase) phaseTime else remaining
             val nextSpeed = if (finishedPhase) finalSpeed else speed + acceleration * dt
-            val moved = if (finishedPhase) phaseDistance else (speed + nextSpeed) * 0.5 * dt
+            val moved = if (finishedPhase) budget else (speed + nextSpeed) * 0.5 * dt
             speed = max(0.0, nextSpeed)
             moving += dt
             remaining -= dt
@@ -145,6 +150,7 @@ internal class RouteMotion private constructor(
             } else {
                 x += if (reverse) -moved else moved
             }
+            if (left - moved <= DISTANCE_EPS) done = true
         }
         val elapsed = if (seconds == null) moving else seconds - remaining
         return sample(elapsed, moving.coerceIn(0.0, elapsed))

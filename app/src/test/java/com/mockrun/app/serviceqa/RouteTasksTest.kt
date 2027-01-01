@@ -47,6 +47,16 @@ class RouteTasksTest {
         assertTrue(RouteTasks.list(app).isEmpty())
     }
 
+    @Test fun workoutCheckpointSurvivesSwitching() {
+        val workout = Workout(GoalKind.INTERVAL, stages = listOf(Stage(200, 8f),Stage(100, 10f)))
+        val advanced = point.copy(workout = workout, elapsed = 220000, metres = 346.0)
+        val old = RouteTasks.create(app, route, advanced)
+        RouteTasks.create(app, route, point)
+        val checkpoint = RouteTasks.read(app, old).checkpoint
+        assertEquals(advanced, checkpoint)
+        assertEquals(10f, checkpoint.workout.target(checkpoint.elapsed, 4f))
+    }
+
     @Test fun independentProgressAndDeletion() {
         val a = RouteTasks.create(app, route, point)
         val b = RouteTasks.create(app, route, point)

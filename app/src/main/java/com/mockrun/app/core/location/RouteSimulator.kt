@@ -29,11 +29,16 @@ class RouteSimulator @Inject constructor(private val kinematicsEngine: Kinematic
         startDistanceMeters: Double = 0.0,
         mode: RouteMode = route.mode,
         targetSpeedKmh: () -> Float = { speedKmh },
-        clockMs: () -> Long = { System.nanoTime() / 1_000_000L }
+        clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+        workout: Workout = Workout(), startElapsedMs: Long = 0L, plan: MotionPlan = MotionPlan()
     ): Flow<SimulatedPoint> = flow {
-        val motion = RouteMotion.create(route, speedKmh, startDistanceMeters, mode, kinematicsEngine)
+        val actualMode = effectiveRouteMode(route, workout.mode(mode))
+        val motion = RouteMotion.create(route, speedKmh, startDistanceMeters, actualMode, kinematicsEngine)
             ?: return@flow
         var sample = motion.sample()
+        val finish = workout.finishMetres(motion.legMetres, actualMode)
+        var activeMs = startElapsedMs
+        if (activeMs >= workout.durationMs || sample.distanceTraveled >= finish) sample = sample.copy(isCompleted = true)
         var previous = clockMs()
         while (true) {
             emit(sample)
@@ -44,9 +49,21 @@ class RouteSimulator @Inject constructor(private val kinematicsEngine: Kinematic
             // delay() waits at least its requested time, including in virtual-time tests.
             val elapsed = (now - previous).coerceIn(UPDATE_INTERVAL_MS, MAX_ACTIVE_STEP_MS)
             previous = now
-            val target = targetSpeedKmh()
-            if (!RouteMotion.validSpeed(target)) return@flow
-            sample = motion.advance(elapsed / 1000.0, target)
+            var remaining = minOf(elapsed, workout.durationMs - activeMs)
+            var delta = 0f
+            var moving = 0f
+            while (remaining > 0 && !sample.isCompleted) {
+                val chunk = minOf(remaining, workout.nextBoundary(activeMs) - activeMs)
+                val target = plan.target(workout.target(activeMs, targetSpeedKmh()), activeMs)
+                if (!RouteMotion.validSpeed(target) || chunk <= 0) return@flow
+                sample = motion.advance(chunk / 1000.0, target, finish)
+                delta += sample.deltaSeconds
+                moving += sample.motionSeconds
+                activeMs += chunk
+                remaining -= chunk
+            }
+            sample = sample.copy(deltaSeconds = delta, motionSeconds = moving,
+                isCompleted = sample.isCompleted || activeMs >= workout.durationMs)
         }
     }
 }

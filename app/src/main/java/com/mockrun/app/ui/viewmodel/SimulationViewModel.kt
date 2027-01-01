@@ -268,7 +268,8 @@ class SimulationViewModel @Inject constructor(
                 context.stopService(Intent(context, com.mockrun.app.core.location.FloatingJoystickService::class.java))
             }
 
-            val point = task?.checkpoint ?: RouteCheckpoint(speedKmh, route.mode, CadencePrefs.load(context), plan = MotionPlan.load(context))
+            val point = task?.checkpoint ?: RouteCheckpoint(speedKmh, route.mode, CadencePrefs.load(context), plan = MotionPlan.load(context),
+                workout = com.mockrun.app.core.location.Workout.load(context))
             val id = task?.id ?: withContext(Dispatchers.IO) {
                 runCatching { RouteTasks.create(context, route, point, temp = true) }.getOrNull()
             }

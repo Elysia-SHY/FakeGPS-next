@@ -102,6 +102,7 @@ class MockLocationService : Service() {
     private var currentRoute: Route? = null
     private var taskId: String? = null
     private var plan = MotionPlan()
+    private var workout = Workout()
     private var lastSaved = 0L
     private var degraded = false
     private var pauseReason: RouteIssue? = null
@@ -114,7 +115,7 @@ class MockLocationService : Service() {
             if (finished) 0.0 else currentDistanceMeters,
             if (finished) 0 else stateRepo.currentState.elapsedTimeMs,
             if (finished) 0 else sensorEngine.sensorState.value.stepCount, plan,
-            if (finished) 0.0 else sensorEngine.stepFraction())
+            if (finished) 0.0 else sensorEngine.stepFraction(), workout)
         runCatching { RouteTasks.save(this, id, cp) }
             .onFailure { RouteHealth.event(RouteIssue.STORAGE) }
         lastSaved = now
@@ -234,6 +235,7 @@ class MockLocationService : Service() {
                     val cp = intent.getStringExtra(EXTRA_CHECKPOINT)?.let { RouteCheckpoint.decode(it) }
                     taskId = intent.getStringExtra(EXTRA_TASK)
                     plan = cp?.plan ?: MotionPlan()
+                    workout = cp?.workout ?: Workout()
                     if (cp != null) sensorEngine.restoreSteps(cp.steps, cp.stepFraction)
                     startSimulation(route, speed, cp?.metres ?: 0.0, modeOf(intent, route), cp?.elapsed ?: 0L)
                 } else stopSelf()
@@ -464,7 +466,7 @@ class MockLocationService : Service() {
         savePointMockState(active = false)
         stateRepo.setPointMock(false)
 
-        val simRoute = route.copy(mode = effectiveRouteMode(route, mode))
+        val simRoute = route.copy(mode = effectiveRouteMode(route, workout.mode(mode)))
         currentRoute = simRoute
         currentSpeedKmh = speedKmh
         currentMode = simRoute.mode
@@ -536,8 +538,8 @@ class MockLocationService : Service() {
             var completed = false
             simulator.simulateRoute(
                 route, speedKmh, startDistanceMeters, mode,
-                targetSpeedKmh = { plan.target(currentSpeedKmh, stateRepo.currentState.elapsedTimeMs) },
-                clockMs = SystemClock::elapsedRealtime
+                targetSpeedKmh = { currentSpeedKmh }, clockMs = SystemClock::elapsedRealtime,
+                workout = workout, plan = plan, startElapsedMs = stateRepo.currentState.elapsedTimeMs
             ).collect { point ->
                 if (sessionId != currentSessionId || !isActive) return@collect
                 val now = SystemClock.elapsedRealtime()
@@ -601,6 +603,9 @@ class MockLocationService : Service() {
                     }
 
                     if (point.isCompleted) {
+                        if (workout.active) Handler(Looper.getMainLooper()).post {
+                            Toast.makeText(applicationContext, "运动目标已完成", Toast.LENGTH_LONG).show()
+                        }
                         completed = true
                         closeTask(finished = true)
                         userStopped = true
@@ -636,6 +641,8 @@ class MockLocationService : Service() {
     }
 
     private fun notificationText(mode: RouteMode, point: SimulatedPoint): String {
+        if (workout.active) return workout.progress(stateRepo.currentState.elapsedTimeMs,
+            point.distanceTraveled, point.lapIndex, mode)
         val km = point.distanceTraveled / 1000.0
         return if (mode == RouteMode.ONE_WAY) {
             "进度: ${(point.progressPercent * 100).toInt()}% | ${km.format(2)} km"
@@ -730,7 +737,7 @@ class MockLocationService : Service() {
 
     private fun setRouteMode(requested: RouteMode) {
         val route = currentRoute
-        val mode = route?.let { effectiveRouteMode(it, requested) } ?: requested
+        val mode = route?.let { effectiveRouteMode(it, workout.mode(requested)) } ?: requested
         currentMode = mode
         if (route == null) {
             Diag.i(TAG, "运行方式切换为 $mode（当前无路线，仅记录）")

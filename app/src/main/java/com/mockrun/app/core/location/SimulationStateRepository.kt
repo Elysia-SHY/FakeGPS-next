@@ -122,7 +122,7 @@ class SimulationStateRepository @Inject constructor() {
 
     fun onLocationUpdate(point: SimulatedPoint) {
         _state.update { cur ->
-            val runElapsed = (point.deltaSeconds * 1000).toLong().coerceAtLeast(0L)
+            val runElapsed = kotlin.math.round(point.deltaSeconds * 1000).toLong().coerceAtLeast(0L)
             cur.copy(
                 currentWayPoint = WayPoint(point.latitude, point.longitude, point.altitude),
                 progressPercent = point.progressPercent,

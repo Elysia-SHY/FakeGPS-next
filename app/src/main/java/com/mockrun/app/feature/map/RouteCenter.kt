@@ -26,7 +26,7 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RouteCenter(
-    route: Route?, point: RouteCheckpoint, busy: Boolean, root: Boolean,
+    route: Route?, point: RouteCheckpoint, busy: Boolean, root: Boolean, lap: Int,
     onStart: (RouteTask) -> Unit, close: () -> Unit
 ) {
     val context = LocalContext.current
@@ -73,9 +73,11 @@ internal fun RouteCenter(
                     if (health) {
                         if (busy) {
                             Text("${point.plan.mode.label} · 当前巡航目标 %.1f km/h".format(
-                                point.plan.target(point.speed, point.elapsed)),
+                                point.plan.target(point.workout.target(point.elapsed, point.speed), point.elapsed)),
                                 style = MaterialTheme.typography.titleMedium)
                         }
+                        if (busy && point.workout.active) Text(point.workout.progress(
+                            point.elapsed, point.metres, lap, point.workout.mode(point.mode)))
                         RuntimePanel(root)
                     } else {
                         if (route != null) {
@@ -109,6 +111,7 @@ internal fun RouteCenter(
                                 Text((if (task.id == RouteTasks.TEMP) "临时断点 · " else "") + task.name,
                                     style = MaterialTheme.typography.titleMedium)
                                 Text("${mode.label} · ${plan.mode.label} · $speed km/h\n${metres.toInt()} 米 · ${elapsed/1000} 秒 · $steps 步")
+                                if (workout.active) Text("目标 · ${workout.label()}")
                                 if (!busy) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                     TextButton({ deleting = task }, enabled = !loading) { Text("删除") }
                                     if (metres > 0) TextButton({

@@ -409,7 +409,8 @@ private fun RouteCompactDrawerSummary(
     onFindTrack: (() -> Unit)? = null,
     onUndoWaypoint: (() -> Unit)? = null,
     onStartSimulation: (() -> Unit)? = null,
-    onOpenConfig: (() -> Unit)? = null
+    onOpenConfig: (() -> Unit)? = null,
+    goal: com.mockrun.app.core.location.Workout
 ) {
     val largeText = LocalDensity.current.fontScale >= 1.3f
     val title = when (stage) {
@@ -423,8 +424,10 @@ private fun RouteCompactDrawerSummary(
             waypoints.size == 1 -> "已选起点 · 再加一个终点"
             else -> "起点与终点已选"
         }
-        RouteStage.READY -> "上拉调整参数"
-        RouteStage.RUNNING -> "${(simState.progressPercent.coerceIn(0f, 1f) * 100).toInt()}% · " +
+        RouteStage.READY -> if (goal.active) goal.label() else "上拉调整参数"
+        RouteStage.RUNNING -> if (goal.active) goal.progress(simState.elapsedTimeMs,
+            simState.distanceTraveledMeters,simState.lapIndex,simState.route?.mode ?: com.mockrun.app.domain.model.RouteMode.PING_PONG)
+            else "${(simState.progressPercent.coerceIn(0f, 1f) * 100).toInt()}% · " +
             "${"%.2f".format(simState.distanceTraveledMeters / 1000.0)} km"
     }
     val accent = if (stage == RouteStage.RUNNING && isPaused) {
@@ -733,8 +736,11 @@ fun RouteBottomPanel(
     onResumeSimulation: () -> Unit,
     onStopSimulation: () -> Unit,
     onFindTrack: (() -> Unit)? = null,
-    trackControls: (@Composable () -> Unit)? = null
+    trackControls: (@Composable () -> Unit)? = null,
+    goal: com.mockrun.app.core.location.Workout = com.mockrun.app.core.location.Workout()
 ) {
+    val overall = goal.fraction(simState.elapsedTimeMs, simState.distanceTraveledMeters,
+        simState.lapIndex, simState.route?.mode ?: com.mockrun.app.domain.model.RouteMode.PING_PONG, simState.progressPercent)
     val isPaused = simState.status is SimulationStatus.Paused
     val configuration = LocalConfiguration.current
     val stackActions = configuration.fontScale >= 1.3f || configuration.screenWidthDp < 380
@@ -906,6 +912,7 @@ fun RouteBottomPanel(
                 waypoints = waypoints,
                 simState = simState,
                 isPaused = isPaused,
+                goal = goal,
                 collapsed = true,
                 showExpand = true,
                 onExpand = { drawerStage = MapDrawerStage.HALF_EXPANDED },
@@ -966,6 +973,7 @@ fun RouteBottomPanel(
                     waypoints = waypoints,
                     simState = simState,
                     isPaused = isPaused,
+                    goal = goal,
                     collapsed = false,
                     showExpand = true,
                     onExpand = { drawerStage = MapDrawerStage.EXPANDED }
@@ -1230,7 +1238,7 @@ fun RouteBottomPanel(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 LinearProgressIndicator(
-                                    progress = { simState.progressPercent.coerceIn(0f, 1f) },
+                                    progress = { overall },
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(6.dp)
@@ -1240,7 +1248,7 @@ fun RouteBottomPanel(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = "${(simState.progressPercent.coerceIn(0f, 1f) * 100).toInt()}%",
+                                    text = "${(overall * 100).toInt()}%",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

@@ -110,6 +110,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.mockrun.app.core.data.SimParamStore
 import com.mockrun.app.core.location.MotionPlan
+import com.mockrun.app.core.location.Workout
 import androidx.core.content.ContextCompat
 import android.content.pm.PackageManager
 import android.view.MotionEvent
@@ -238,6 +239,12 @@ fun MapScreen(
     var routeStage by remember { mutableStateOf(RouteStage.SELECTING) }
     // 模拟参数设置页的全部配置都跨会话保留：配速 / 运行方式落 SimParamStore，
     // 步频模式 / 自定义步频 / 步频仿真开关落 CadencePrefs（引擎启动时已读回 sensorState）。
+    var workout by remember { mutableStateOf(Workout.load(context)) }
+    var showWorkout by remember { mutableStateOf(false) }
+    var areaCenter by remember { mutableStateOf<WayPoint?>(null) }
+    val areaPrefs = remember { com.mockrun.app.core.location.RouteHealth.options(context) }
+    var autoTrack by remember { mutableStateOf(areaPrefs.getBoolean("auto_track", false)) }
+    var suggested by remember { mutableStateOf<Route?>(null) }
     var motionPlan by remember { mutableStateOf(MotionPlan.load(context)) }
     var selectedSpeed by remember { mutableFloatStateOf(SimParamStore.loadSpeedKmh(context)) }
     // 未保存的手绘路线也需要独立保存运行方式，不能只依赖已保存路线的 mode。
@@ -486,6 +493,16 @@ fun MapScreen(
     val track = remember { TrackPicker(coroutineScope) }
     val picking = track.active && isContinuousDrawMode && currentMapType == MapSourceType.AUTONAVI_SATELLITE
     val pickingRef = rememberUpdatedState(picking)
+    // Try the centre once the satellite tiles settle. Taps and the three-point tool take priority.
+    LaunchedEffect(picking, pageActive.value, routeAimingCoord, track.assisted) {
+        if (!picking || !pageActive.value || track.assisted || track.preview != null) return@LaunchedEffect
+        kotlinx.coroutines.delay(1400)
+        val map = mapViewRef ?: return@LaunchedEffect
+        if (track.busy || track.assisted || track.preview != null) return@LaunchedEffect
+        val mid = map.mapCenter
+        val (lat,lon) = CoordinateConverter.gcj02ToWgs84(mid.latitude,mid.longitude)
+        track.tap(WayPoint(lat,lon)) { satelliteCrop(map, GeoPoint(mid.latitude, mid.longitude)) }
+    }
     androidx.activity.compose.BackHandler(enabled = picking && pageActive.value) { track.close() }
     LaunchedEffect(isContinuousDrawMode, currentMapType, pageActive.value) {
         if (!isContinuousDrawMode || currentMapType != MapSourceType.AUTONAVI_SATELLITE || !pageActive.value) {
@@ -806,7 +823,8 @@ fun MapScreen(
                             MapOverlayMode.ROUTE -> {
                                 val displayed = if (picking) track.preview?.waypoints ?: track.anchors else drawnWaypoints
                                 val showStartOnly = if (picking) track.preview != null
-                                    else routeStage != RouteStage.SELECTING && denseLoop(displayed)
+                                    else routeStage != RouteStage.SELECTING && (denseLoop(displayed) ||
+                                        (displayed.size >= 7 && displayed.first() == displayed.last()))
                                 if (displayed.size >= 2) {
                                     val polyline = Polyline().apply {
                                         setPoints(displayed.map {
@@ -1208,6 +1226,22 @@ fun MapScreen(
                                             DropdownMenuItem(
                                                 text = { Text("路线任务与运行诊断") },
                                                 onClick = { showMoreToolsMenu = false; center = true }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(if (suggested == null) "智能路线" else "智能路线 · 发现附近跑道") },
+                                                enabled = simState.status !is com.mockrun.app.domain.model.SimulationStatus.Running &&
+                                                    simState.status !is com.mockrun.app.domain.model.SimulationStatus.Paused,
+                                                onClick = {
+                                                    showMoreToolsMenu = false
+                                                    recomputeAimingFromMapCenter()
+                                                    areaCenter = WayPoint(routeAimingCoord.first, routeAimingCoord.second)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("运动目标 · ${workout.label()}") },
+                                                enabled = simState.status !is com.mockrun.app.domain.model.SimulationStatus.Running &&
+                                                    simState.status !is com.mockrun.app.domain.model.SimulationStatus.Paused,
+                                                onClick = { showMoreToolsMenu = false; showWorkout = true }
                                             )
                                             DropdownMenuItem(
                                                 text = { Text("沿路规划", color = MaterialTheme.colorScheme.onSurface) },
@@ -1750,6 +1784,7 @@ fun MapScreen(
                 }
             )
             RouteBottomPanel(
+                goal = workout,
                 onFindTrack = {
                     val map = mapViewRef
                     if (map != null) {
@@ -1865,22 +1900,66 @@ fun MapScreen(
             Toast.makeText(context, "上次运行中断，请选择任务继续", Toast.LENGTH_LONG).show()
         }
     }
+    val canSuggest = autoTrack && pageActive.value && activeMapTab == MapTab.ROUTE && !routeBusy && !picking
+    LaunchedEffect(canSuggest, routeAimingCoord, areaCenter) {
+        if (!canSuggest) { suggested = null; return@LaunchedEffect }
+        if (areaCenter != null) return@LaunchedEffect
+        kotlinx.coroutines.delay(900)
+        val pos = WayPoint(routeAimingCoord.first,routeAimingCoord.second)
+        val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.mockrun.app.core.location.AreaSource.nearby(context, pos)
+        }
+        if (found != null && suggested == null && drawnWaypoints.isEmpty()) Toast.makeText(context,
+            "发现附近跑道，可在更多 → 智能路线中预览", Toast.LENGTH_SHORT).show()
+        suggested = found
+    }
+    areaCenter?.let { focus ->
+        if (!routeBusy) AreaDialog(focus, drawnWaypoints, suggested?.takeIf {
+            Route.haversineDistance(it.waypoints.first(),focus) < 500
+        }, autoTrack, {
+            autoTrack = it
+            areaPrefs.edit().putBoolean("auto_track",it).apply()
+            if (!it) suggested = null
+        }, { areaCenter = null }) { route ->
+            areaCenter = null
+            track.close()
+            mapViewModel.selectRoute(route) {
+                draftRouteMode = route.mode
+                routeStage = RouteStage.READY
+                hasUserTookOverCamera = true
+                val start = route.waypoints.first()
+                val (lat,lon) = if (currentMapType == MapSourceType.OPEN_STREET_MAP)
+                    start.latitude to start.longitude else CoordinateConverter.wgs84ToGcj02(start.latitude,start.longitude)
+                mapViewRef?.controller?.animateTo(GeoPoint(lat,lon))
+            }
+        }
+    }
+    if (showWorkout && !routeBusy) {
+        WorkoutDialog(workout, com.mockrun.app.domain.model.Route(name = "目标", waypoints = drawnWaypoints, mode = draftRouteMode),
+            selectedSpeed, { showWorkout = false }) {
+            workout = it
+            it.store(context)
+            showWorkout = false
+        }
+    }
     if (center) {
         val source = if (routeBusy) simState.route else drawnWaypoints.takeIf { it.size >= 2 }?.let {
             selectedRoute ?: com.mockrun.app.domain.model.Route(name = "规划路线", waypoints = it)
         }
         val point = com.mockrun.app.core.location.RouteCheckpoint(
-            if (routeBusy) simState.speedKmh else selectedSpeed, draftRouteMode,
+            if (routeBusy) simState.speedKmh else selectedSpeed, if (routeBusy) simState.route?.mode ?: draftRouteMode else draftRouteMode,
             com.mockrun.app.core.location.CadencePrefs.load(context),
             if (routeBusy) simState.distanceTraveledMeters else 0.0,
             if (routeBusy) simState.elapsedTimeMs else 0,
-            if (routeBusy) sensorState.stepCount else 0, motionPlan)
-        RouteCenter(source?.copy(mode = draftRouteMode), point, routeBusy, isRootAvailable, { task ->
+            if (routeBusy) sensorState.stepCount else 0, motionPlan, workout = workout)
+        RouteCenter(source?.copy(mode = draftRouteMode), point, routeBusy, isRootAvailable, simState.lapIndex, { task ->
             center = false
             ensurePermissionAndStart {
                 mapViewModel.selectRoute(task.route) {
                     draftRouteMode = task.route.mode
                     selectedSpeed = task.checkpoint.speed
+                    workout = task.checkpoint.workout
+                    workout.store(context)
                     motionPlan = task.checkpoint.plan
                     motionPlan.store(context)
                     routeStage = RouteStage.READY

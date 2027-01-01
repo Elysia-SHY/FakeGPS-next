@@ -1,4 +1,4 @@
-﻿package com.mockrun.app.core.location
+package com.mockrun.app.core.location
 
 import com.mockrun.app.domain.model.WayPoint
 import kotlinx.coroutines.CancellationException
@@ -34,7 +34,9 @@ object RoadRoutingHelper {
         originLon: Double,
         destLat: Double,
         destLon: Double,
-        mode: RoadMode = RoadMode.DRIVING
+        mode: RoadMode = RoadMode.DRIVING,
+        server: String = "https://router.project-osrm.org",
+        via: List<WayPoint> = emptyList()
     ): RoadRouteResult? = withContext(Dispatchers.IO) {
         // Boundary check: ensure all coordinates are valid geographic points
         if (!isValidCoordinate(originLat, originLon) || !isValidCoordinate(destLat, destLon)) {
@@ -43,9 +45,13 @@ object RoadRoutingHelper {
 
         var connection: HttpURLConnection? = null
         try {
-            val urlStr = "https://router.project-osrm.org/route/v1/${mode.profile}/$originLon,$originLat;$destLon,$destLat?overview=full&geometries=geojson"
+            require(via.size <= 10 && via.all { isValidCoordinate(it.latitude, it.longitude) })
+            val coordinates = (listOf(WayPoint(originLat,originLon)) + via + WayPoint(destLat,destLon))
+                .joinToString(";") { "${it.longitude},${it.latitude}" }
+            val urlStr = "${server.trimEnd('/')}/route/v1/${mode.profile}/$coordinates?overview=full&geometries=geojson"
             val url = URL(urlStr)
             connection = (url.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS

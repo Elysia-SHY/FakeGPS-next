@@ -14,14 +14,15 @@ import java.util.UUID
 data class RouteCheckpoint(
     val speed: Float, val mode: RouteMode, val cadence: CadencePrefs.Snapshot,
     val metres: Double = 0.0, val elapsed: Long = 0, val steps: Long = 0,
-    val plan: MotionPlan = MotionPlan(), val stepFraction: Double = 0.0
+    val plan: MotionPlan = MotionPlan(), val stepFraction: Double = 0.0,
+    val workout: Workout = Workout()
 ) {
     fun encode() = JSONObject().put("speed", speed.toDouble()).put("mode", mode.name)
         .put("enabled", cadence.enabled).put("cadence", cadence.mode.name)
         .put("custom", cadence.customSpm).put("metres", metres)
         .put("elapsed", elapsed).put("steps", steps)
         .put("pace", plan.mode.name).put("rhythm", plan.rhythm).put("fatigue", plan.fatigue)
-        .put("fraction", stepFraction).toString()
+        .put("fraction", stepFraction).put("workout", workout.encode()).toString()
 
     companion object {
         fun decode(json: String) = with(JSONObject(json)) {
@@ -29,7 +30,7 @@ data class RouteCheckpoint(
                 CadencePrefs.Snapshot(getBoolean("enabled"), CadenceMode.valueOf(getString("cadence")),
                     getInt("custom")), getDouble("metres"), getLong("elapsed"), getLong("steps"),
                 MotionPlan(MotionPlan.parse(optString("pace")), optInt("rhythm", 4).coerceIn(0, 12),
-                    optInt("fatigue", 8).coerceIn(0, 25)), optDouble("fraction", 0.0))
+                    optInt("fatigue", 8).coerceIn(0, 25)), optDouble("fraction", 0.0), Workout.decode(optString("workout", "")))
                 .also {
                     require(it.stepFraction >= 0 && it.stepFraction < 1)
                     require(RouteMotion.validSpeed(it.speed) && it.metres.isFinite() &&
